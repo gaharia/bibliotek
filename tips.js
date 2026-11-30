@@ -342,6 +342,7 @@ const ORIGIN_BY_COUNTRY = {
   Q183: ["Tyskspråkigt"], Q40: ["Tyskspråkigt"], Q39: ["Tyskspråkigt"], Q43287: ["Tyskspråkigt"], Q713750: ["Tyskspråkigt"],
   Q16957: ["Tyskspråkigt"], Q41304: ["Tyskspråkigt"], Q7318: ["Tyskspråkigt"], Q27306: ["Tyskspråkigt"], Q28513: ["Tyskspråkigt"],
   Q38: ["Italienskt"], Q172579: ["Italienskt"],
+  Q29: ["Iberiskt"], Q45: ["Iberiskt"], Q228: ["Iberiskt"],
   Q36: ["Östeuropeiskt"], Q213: ["Östeuropeiskt"], Q33946: ["Östeuropeiskt"], Q28: ["Östeuropeiskt"], Q218: ["Östeuropeiskt"],
   Q219: ["Östeuropeiskt"], Q212: ["Östeuropeiskt"], Q184: ["Östeuropeiskt"], Q403: ["Östeuropeiskt"], Q36704: ["Östeuropeiskt"],
   Q214: ["Östeuropeiskt"], Q224: ["Östeuropeiskt"], Q215: ["Östeuropeiskt"], Q37: ["Östeuropeiskt"], Q211: ["Östeuropeiskt"],
