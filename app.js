@@ -640,7 +640,9 @@ function readButton(b) {
 }
 const MONTHS = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
 const fmtDate = (ms) => { const d = new Date(ms); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
-const seriesText = (b) => b.series ? b.series + (b.seriesNo ? ", del " + String(b.seriesNo).replace(".", ",") : "") : "";
+// Serieraden visas inte när titeln redan börjar med serienamnet (flerbandsverk: "Krig och fred, del 2").
+const seriesText = (b) => !b.series || b.title.toLowerCase().startsWith(b.series.trim().toLowerCase()) ? "" :
+  b.series + (b.seriesNo ? ", del " + String(b.seriesNo).replace(".", ",") : "");
 function bookRow(b, grouped) {
   const row = document.createElement("div");
   const sel = selectMode && selected.has(b.id);
@@ -2226,7 +2228,7 @@ async function shareText(title, text) {
   dialog({ title, body: ta, buttons: [{ label: "Stäng" }] });
   setTimeout(() => ta.select(), 50);
 }
-const bookLine = (b, withAuthor) => `• ${b.title || "Utan titel"}${withAuthor && b.author ? " – " + displayAuthor(b.author) : ""}${b.year ? ` (${b.year})` : ""}${b.series ? ` [${seriesText(b)}]` : ""}`;
+const bookLine = (b, withAuthor) => `• ${b.title || "Utan titel"}${withAuthor && b.author ? " – " + displayAuthor(b.author) : ""}${b.year ? ` (${b.year})` : ""}${seriesText(b) ? ` [${seriesText(b)}]` : ""}`;
 function booksText(list) {
   if (sortMode !== "author") return list.map((b) => bookLine(b, true)).join("\n");
   const out = [];
