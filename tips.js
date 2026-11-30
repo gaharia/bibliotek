@@ -355,10 +355,46 @@ const ORIGIN_BY_COUNTRY = {
 // Reserv via världsdel (P30): Afrika, Asien, Sydamerika, Nordamerika (utom USA/Kanada ovan).
 const ORIGIN_BY_CONTINENT = { Q15: ["Afrikanskt"], Q48: ["Asiatiskt"], Q18: ["Latinamerikanskt"], Q49: ["Latinamerikanskt"], Q55643: ["Övrigt engelskspråkigt"] };
 
+// Land (ISO-koder) för en författare: nuvarande stater bland medborgarskapen (P27).
+// Historiska stater (Sovjetunionen, Österrike-Ungern, Preussen …) ersätts med dagens land för födelseorten,
+// så Tolstoj blir Ryssland, Kafka Tjeckien och Nabokov både Ryssland och USA.
+const liveClaims = (e, p) => ((e && e.claims && e.claims[p]) || []).filter((c) => c.rank !== "deprecated");
+const strClaim = (e, p) => { const c = liveClaims(e, p).map((c) => c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value).filter((v) => typeof v === "string"); return c[0] || ""; };
+const currentIds = (e, p) => {
+  const cs = liveClaims(e, p).filter((c) => !(c.qualifiers && c.qualifiers.P582));
+  const pref = cs.filter((c) => c.rank === "preferred");
+  return (pref.length ? pref : cs).map((c) => c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value && c.mainsnak.datavalue.value.id).filter(Boolean);
+};
+async function authorCountries(author) {
+  const p27 = [...new Set(claimIds(author, "P27"))].slice(0, 8);
+  const bp = claimIds(author, "P19")[0];
+  const ents = await entities([...p27, bp].filter(Boolean), "claims").catch(() => ({}));
+  const isoOf = (e) => { const v = strClaim(e, "P297"); return v && !liveClaims(e, "P576").length ? v.toUpperCase() : ""; };
+  const out = [], hist = [];
+  for (const c of p27) { const v = isoOf(ents[c]); if (v) out.push(v); else hist.push(c); }
+  if ((hist.length || !out.length) && bp) {
+    const bc = currentIds(ents[bp], "P17")[0] || (strClaim(ents[bp], "P297") ? bp : null);
+    if (bc) {
+      const e = ents[bc] || (await entities([bc], "claims").catch(() => ({})))[bc];
+      const v = isoOf(e);
+      if (v) out.push(v);
+    }
+  }
+  return [...new Set(out)].slice(0, 4);
+}
+export async function getAuthorPlace(name) {
+  if (!name) return { origin: [], country: [] };
+  const author = await findAuthor(name);
+  if (!author) return { origin: [], country: [] };
+  const [origin, country] = await Promise.all([originOf(author), authorCountries(author).catch(() => [])]);
+  return { origin, country };
+}
 export async function getOrigin(name) {
   if (!name) return [];
   const author = await findAuthor(name);
-  if (!author) return [];
+  return author ? originOf(author) : [];
+}
+async function originOf(author) {
   const born = year(author, "P569");
   if (born !== null && born < 500) return ["Antiken"];
   const countries = claimIds(author, "P27");
@@ -370,4 +406,48 @@ export async function getOrigin(name) {
     for (const c of unknown) for (const k of claimIds(ents[c], "P30")) (ORIGIN_BY_CONTINENT[k] || []).forEach((o) => out.add(o));
   }
   return [...out];
+}
+
+// ---------- Delar i en bokserie ----------
+// Hittar serien på Wikidata och dess delar (P179 "del av serien" med ordningsnummer P1545).
+// Returnerar [{ no, title }] sorterat på nummer, eller [] om serien inte hittas.
+const SERIES_KEY = "bibliotek-serier-v1";
+function seriesCache() { try { return JSON.parse(localStorage.getItem(SERIES_KEY) || "{}"); } catch (e) { return {}; } }
+const ordinal = (c) => {
+  const q = c && c.qualifiers && c.qualifiers.P1545 && c.qualifiers.P1545[0];
+  const v = q && q.datavalue && q.datavalue.value;
+  const n = parseFloat(String(v || "").replace(",", "."));
+  return Number.isFinite(n) ? n : null;
+};
+export async function getSeriesParts(series, { refresh = false } = {}) {
+  const key = normTitle(series);
+  if (!key) return [];
+  const cache = seriesCache();
+  const hit = cache[key];
+  if (!refresh && hit && Date.now() - hit.t < CACHE_DAYS * 864e5) return hit.parts;
+  const parts = [];
+  try {
+    const j = await wd({ action: "wbsearchentities", search: series, language: "en", uselang: "en", type: "item", limit: 5 });
+    for (const cand of (j.search || []).map((s) => s.id)) {
+      const ids = await search(`haswbstatement:P179=${cand}`, 60);
+      if (ids.length < 2) continue;
+      const ents = await entities(ids, "labels|claims", "en|sv|mul");
+      for (const id of ids) {
+        const e = ents[id];
+        const c = ((e && e.claims && e.claims.P179) || []).find((x) => x.mainsnak && x.mainsnak.datavalue && x.mainsnak.datavalue.value.id === cand);
+        const no = ordinal(c);
+        if (no === null) continue;
+        const l = (e && e.labels) || {};
+        const title = (l.en || l.sv || l.mul || {}).value;
+        if (title) parts.push({ no, title });
+      }
+      if (parts.length) break;
+    }
+  } catch (e) { return hit ? hit.parts : []; }
+  // Samma nummer kan förekomma flera gånger (t.ex. utgåvor): behåll första.
+  const seen = new Set();
+  const out = parts.sort((a, b) => a.no - b.no).filter((p) => (seen.has(p.no) ? false : (seen.add(p.no), true)));
+  cache[key] = { t: Date.now(), parts: out };
+  try { localStorage.setItem(SERIES_KEY, JSON.stringify(cache)); } catch (e) {}
+  return out;
 }

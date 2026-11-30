@@ -9,7 +9,7 @@ import {
   getDocs, query as fsQuery, orderBy, limit, where
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { getWorks, getSimilar, getOrigin, sameTitle, normName } from "./tips.js";
+import { getWorks, getSimilar, getOrigin, getAuthorPlace, getSeriesParts, sameTitle, normName } from "./tips.js";
 
 // ---------- Ikoner ----------
 const ICON_READ = '<svg viewBox="0 0 24 24"><path d="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM10,17l-5,-5 1.41,-1.41L10,14.17l7.59,-7.59L19,8l-9,9z"/></svg>';
@@ -55,10 +55,14 @@ function invertOne(a) {
   while (start - 1 >= 1 && SURNAME_PREFIX.test(p[start - 1])) start--;
   return `${p.slice(start, last + 1).join(" ")}, ${p.slice(0, start).concat(p.slice(last + 1)).join(" ")}`;
 }
+// Organisationer, band och föreningar vänds inte ("Föreningen Arbetarskrivare", "The Clash").
+const ORG_RE = /^(the|föreningen|förbundet|sällskapet|kollektivet|kommittén|institutet|förlaget|partiet)\s|(förening|förbund|organisation(en)?|partiet|kollektiv(et)?|kommitté(n)?|institut(et)?|förlag(et)?|sällskap(et)?|akademi(en)?|fackförbund(et)?)$/i;
+const isOrg = (a) => ORG_RE.test(a.trim());
 function displayAuthor(name) {
   const [a, ed] = splitEditor(String(name || "").trim().replace(/\s+/g, " "));
   if (!a) return ed;
   const tail = ed ? " " + ed : "";
+  if (isOrg(a)) return a + tail;
   const ex = nameException(a);
   if (ex) return ex[1] + tail;
   const multi = a.match(/^(.+?)(\s*(?:,|&|\soch\s|\sand\s)\s*)(.+)$/i);
@@ -87,6 +91,8 @@ function authorSortKey(b) {
   const a = (b.author || "").trim();
   if (!a) return "\uffff\uffff";
   if (ANTHOLOGY.includes(normName(a))) return "\uffff" + a;
+  // Inledande "Föreningen", "The" m.fl. räknas inte vid sortering: "Föreningen Arbetarskrivare" sorteras under A.
+  if (isOrg(a)) return a.replace(/^(the|föreningen|förbundet|sällskapet|kollektivet|kommittén|institutet|förlaget|partiet)\s+/i, "");
   return displayAuthor(a);
 }
 const groupKey = (b) => normName(naturalName(b.author)) || (b.author || "").trim().toLowerCase();
@@ -109,7 +115,7 @@ const READERS = ["David", "Felicia"];
 // Metataggar visas som egen rad; övriga taggar och ursprung finns i filterpanelen.
 const META = ["Skönlitteratur", "Sakprosa", "Fiktion", "Serier", "Poesi"];
 const ORIGINS = ["Svenskt", "Nordiskt", "Brittiskt", "Amerikanskt", "Övrigt engelskspråkigt", "Ryskt", "Östeuropeiskt",
-  "Franskt", "Tyskspråkigt", "Italienskt", "Iberiskt", "Latinamerikanskt", "Afrikanskt", "Mellanöstern", "Asiatiskt", "Antiken", "Övrigt/Okänd"];
+  "Franskt", "Tyskspråkigt", "Italienskt", "Iberiskt", "Latinamerikanskt", "Afrikanskt", "Mellanöstern", "Asiatiskt", "Antiken", "Övrigt europeiskt", "Övrigt/Okänd"];
 // Politisk sakprosa: Sakprosa med någon av taggarna Socialism, Anarkism eller Antikolonialism.
 const POLITICAL_TAGS = ["Socialism", "Anarkism", "Antikolonialism"];
 function politicsOnly(b) {
@@ -253,16 +259,17 @@ function fromDoc(id, d) {
     note: String(d.note || ""),
     readBy: Array.isArray(d.readBy) ? d.readBy.map(String) : [],
     origin: Array.isArray(d.origin) ? d.origin.map(String) : [],
+    country: Array.isArray(d.country) ? d.country.map(String) : [],
     year: Number(d.year) || 0,
     loanTo: String(d.loanTo || ""),
     loanDate: Number(d.loanDate) || 0,
     series: String(d.series || ""),
-    seriesNo: Number(d.seriesNo) || 0
+    seriesNo: d.series && d.seriesNo !== undefined && d.seriesNo !== null && d.seriesNo !== "" ? Number(d.seriesNo) : -1
   };
 }
 // Databasreglerna har gränser (t.ex. högst 3000 tecken anteckning, 50 taggar, 10 ursprung).
 // En enda bok över gränsen skulle stoppa en hel import, så värdena kortas av innan de sparas.
-const LIMITS = { author: 300, title: 500, isbn: 20, language: 20, note: 3000, tags: 50, origin: 10, readBy: 2, loanTo: 100, series: 200 };
+const LIMITS = { author: 300, title: 500, isbn: 20, language: 20, note: 3000, tags: 50, origin: 10, country: 4, readBy: 2, loanTo: 100, series: 200 };
 const clip = (v, n) => String(v ?? "").slice(0, n);
 const num = (v) => { const x = Number(v); return Number.isFinite(x) ? Math.round(x) : 0; };
 // Seriedel får vara t.ex. 2.5 (novell mellan del 2 och 3).
@@ -272,26 +279,29 @@ function cleanFields(f) {
   for (const k of ["author", "title", "isbn", "language", "note", "loanTo", "series"]) if (k in o) o[k] = clip(o[k], LIMITS[k]).trim();
   if ("tags" in o) o.tags = [...new Set((o.tags || []).map((t) => clip(t, 100)).filter(Boolean))].slice(0, LIMITS.tags);
   if ("origin" in o) o.origin = [...new Set((o.origin || []).map((t) => clip(t, 100)).filter(Boolean))].slice(0, LIMITS.origin);
+  if ("country" in o) o.country = [...new Set((o.country || []).map((c) => String(c).toUpperCase().trim()).filter((c) => /^[A-Z]{2}$/.test(c)))].slice(0, LIMITS.country);
   if ("readBy" in o) o.readBy = [...new Set(o.readBy || [])].filter((n) => READERS.includes(n)).slice(0, LIMITS.readBy);
   if ("pages" in o) o.pages = Math.max(0, num(o.pages));
   if ("year" in o) o.year = num(o.year);
   if ("loanDate" in o) o.loanDate = Math.max(0, num(o.loanDate));
-  if ("seriesNo" in o) o.seriesNo = Math.max(0, num1(o.seriesNo));
+  if ("seriesNo" in o) o.seriesNo = Math.max(-1, num1(o.seriesNo));
   if ("read" in o) o.read = !!o.read;
   return o;
 }
-const BOOK_FIELDS = ["author", "title", "tags", "read", "isbn", "added", "pages", "language", "note", "readBy", "origin", "year", "loanTo", "loanDate", "series", "seriesNo"];
+const BOOK_FIELDS = ["author", "title", "tags", "read", "isbn", "added", "pages", "language", "note", "readBy", "origin", "year", "loanTo", "loanDate", "series", "seriesNo", "country"];
 const WISH_FIELDS = ["author", "title", "note", "added", "kind", "isbn", "gift"];
 function toData(b) {
   const o = { updatedBy: user ? user.email : "" };
   for (const k of BOOK_FIELDS) o[k] = b[k];
   o.read = !!b.read; o.isbn = b.isbn || ""; o.added = b.added || Date.now();
   for (const k of ["language", "note", "loanTo", "series"]) o[k] = o[k] || "";
-  for (const k of ["readBy", "origin", "tags"]) o[k] = o[k] || [];
+  for (const k of ["readBy", "origin", "tags", "country"]) o[k] = o[k] || [];
   for (const k of ["pages", "year", "loanDate", "seriesNo"]) o[k] = o[k] || 0;
   const c = cleanFields(o);
   // Tomma nya fält skickas inte, så att appen fungerar även innan databasreglerna uppdaterats.
-  for (const k of ["loanTo", "loanDate", "series", "seriesNo"]) if (!c[k]) delete c[k];
+  for (const k of ["loanTo", "loanDate", "series"]) if (!c[k]) delete c[k];
+  if (!c.series) delete c.seriesNo;
+  if (!c.country.length) delete c.country;
   return c;
 }
 const cleanWish = (w) => {
@@ -372,7 +382,7 @@ function bookChange(id, fields) {
   if (!keys.length) return null;
   return { c: "books", id, b: cur ? pick(cur, keys) : {}, a: pick(f, keys) };
 }
-function addBookDoc(b) { const id = doc(booksCol).id; commit([{ c: "books", id, b: null, a: toData(b) }], `La till ”${short(b.title)}”`); return id; }
+function addBookDoc(b) { if (!(b.country || []).length) b = { ...b, country: authorCountry(b.author) }; const id = doc(booksCol).id; commit([{ c: "books", id, b: null, a: toData(b) }], `La till ”${short(b.title)}”`); return id; }
 function updateBookDoc(id, fields, label) {
   const ch = bookChange(id, fields);
   if (!ch) return;
@@ -391,13 +401,14 @@ const wishLabel = (w) => w.title ? `”${short(w.title)}”` : `${displayAuthor(
 function addWishDoc(w, id = null) { id = id || doc(wishCol).id; commit([{ c: "wishlist", id, b: null, a: wishData(w) }], `Önskelista: la till ${wishLabel(w)}`); return id; }
 function updateWishDoc(id, fields) { const ch = wishChange(id, fields); if (ch) commit([ch], `Önskelista: ändrade ${wishLabel(wishById(id) || fields)}`); }
 const FIELD_NAMES = { author: "författare", title: "titel", tags: "taggar", read: "läst", readBy: "läst av", isbn: "ISBN", pages: "sidor", language: "språk",
-  note: "anteckning", origin: "ursprung", year: "år", loanTo: "utlånad", loanDate: "utlåningsdatum", series: "serie", seriesNo: "del", kind: "del av listan", gift: "presenttips" };
+  note: "anteckning", origin: "ursprung", year: "år", loanTo: "utlånad", loanDate: "utlåningsdatum", series: "serie", seriesNo: "del", country: "land", kind: "del av listan", gift: "presenttips" };
 const fieldNames = (keys) => [...new Set(keys.map((k) => FIELD_NAMES[k] || k))].join(", ");
 
 // ---------- Tillstånd ----------
 let query = "";
 const selectedTags = new Set();     // övriga taggar (alla måste finnas)
 const selectedMeta = new Set(["Skönlitteratur"]); // metataggar (någon av dem) – Skönlitteratur är förvald vid start
+const selectedCountries = new Set(), excludedCountries = new Set(); // länder (något av dem)
 const selectedOrigins = new Set();  // ursprung (något av dem)
 let includePolitics = false;
 const excludedTags = new Set();     // taggar som filtreras bort (andra trycket i filterpanelen)
@@ -408,8 +419,8 @@ let sortMode = "author";
 try { const v = localStorage.getItem(SORT_KEY); if (SORTS.some(([k]) => k === v)) sortMode = v; } catch (e) {}
 let loanOnly = false;               // bara utlånade böcker
 const missingFilter = new Set();    // böcker som saknar någon av dessa uppgifter
-const MISSING = [["isbn", "ISBN"], ["year", "år"], ["pages", "sidor"], ["origin", "ursprung"], ["language", "språk"]];
-const isMissing = (b, k) => k === "origin" ? !b.origin.length || b.origin.every((o) => o === "Övrigt/Okänd") : !b[k];
+const MISSING = [["isbn", "ISBN"], ["year", "år"], ["pages", "sidor"], ["origin", "ursprung"], ["country", "land"], ["language", "språk"]];
+const isMissing = (b, k) => k === "country" ? !b.country.length : k === "origin" ? !b.origin.length || b.origin.every((o) => o === "Övrigt/Okänd") : !b[k];
 let statusFilter = "all";
 let statusReader = null; // null = vem som helst, annars "David"/"Felicia"
 let langFilter = "all";
@@ -421,6 +432,47 @@ let selectMode = false;             // markera flera böcker (massredigering, ti
 const selected = new Set();
 let giftOnly = false;               // önskelistan: bara presenttips
 
+// ---------- Länder ----------
+// Lagras som ISO-koder (t.ex. ["RU", "US"]) per bok men sätts per författare. Namnen visas på svenska.
+const ISO2 = "AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW".split(" ");
+let regionNames = null;
+try { regionNames = new Intl.DisplayNames(["sv"], { type: "region" }); } catch (e) {}
+const countryName = (c) => { try { return (regionNames && regionNames.of(c)) || c; } catch (e) { return c; } };
+const countriesText = (b) => b.country.map(countryName).join(", ");
+const COUNTRY_ALIASES = { england: "GB", skottland: "GB", wales: "GB", nordirland: "GB", uk: "GB", britannien: "GB", usa: "US", amerika: "US",
+  sovjet: "RU", sovjetunionen: "RU", ryssland: "RU", tjeckoslovakien: "CZ", holland: "NL", "vasttyskland": "DE", "osttyskland": "DE", preussen: "DE",
+  "osterrike-ungern": "AT", jugoslavien: "RS", persien: "IR", burma: "MM", "elfenbenskusten": "CI", kosovo: "XK" };
+let countryIndex = null;
+function countryCode(s) {
+  const k = fold(String(s || "").trim());
+  if (!k) return "";
+  if (!countryIndex) {
+    countryIndex = new Map(Object.entries(COUNTRY_ALIASES));
+    let en = null; try { en = new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) {}
+    for (const c of [...ISO2, "XK"]) { countryIndex.set(c.toLowerCase(), c); countryIndex.set(fold(countryName(c)), c); if (en) try { countryIndex.set(fold(en.of(c)), c); } catch (e) {} }
+  }
+  return countryIndex.get(k) || "";
+}
+const parseCountries = (s) => [...new Set(String(s || "").split(/[,;/&]| och | and /).map(countryCode).filter(Boolean))];
+// Samma land för alla böcker av en författare: nya böcker ärver det som redan finns.
+const authorCountry = (author) => { const b = String(author || "").trim() && books.find((x) => x.country.length && sameAuthor(x.author, author)); return b ? [...b.country] : []; };
+// Övriga böcker av samma författare som har ett annat land (för att hålla landet lika per författare).
+const otherCountryChanges = (author, country, exceptId) => country.length ? books.filter((x) => x.id !== exceptId && sameAuthor(x.author, author) && !sameVal(x.country, country))
+  .map((x) => bookChange(x.id, { country })).filter(Boolean) : [];
+let countryListMade = false;
+function ensureCountryList() {
+  if (countryListMade) return;
+  countryListMade = true;
+  const dl = document.createElement("datalist");
+  dl.id = "countryList";
+  dl.innerHTML = [...ISO2, "XK"].map((c) => countryName(c)).filter((n) => n.length > 2).sort(collator.compare).map((n) => `<option value="${esc(n)}">`).join("");
+  document.body.appendChild(dl);
+}
+function countryCounts() {
+  const m = new Map();
+  for (const b of books) for (const c of b.country) m.set(c, (m.get(c) || 0) + 1);
+  return [...m.entries()].sort((a, b) => collator.compare(countryName(a[0]), countryName(b[0])));
+}
 function tagCounts() {
   const m = new Map();
   for (const b of books) for (const t of b.tags) m.set(t, (m.get(t) || 0) + 1);
@@ -429,8 +481,7 @@ function tagCounts() {
 function originCounts() {
   const m = new Map();
   for (const b of books) for (const o of b.origin) m.set(o, (m.get(o) || 0) + 1);
-  const rank = (o) => { const i = ORIGINS.indexOf(o); return i < 0 ? 99 : i; };
-  return [...m.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || collator.compare(a[0], b[0]));
+  return [...m.entries()].sort((a, b) => collator.compare(a[0], b[0]));
 }
 // Titlar jämförs "naturligt": Del 2 före Del 10, och romerska siffror (Anna Karenina II) som tal.
 const natCollator = new Intl.Collator("sv", { sensitivity: "accent", numeric: true });
@@ -448,7 +499,7 @@ function sortByAuthor(list) {
   const eff = (b) => (b.series ? sy.get(seriesKey(b)) : b.year || 99999);
   const ka = new Map(list.map((b) => [b, authorSortKey(b)]));
   return list.slice().sort((a, b) => collator.compare(ka.get(a), ka.get(b)) || eff(a) - eff(b) ||
-    (a.series && seriesKey(a) === seriesKey(b) ? (a.seriesNo || 999) - (b.seriesNo || 999) : collator.compare(seriesKey(a), seriesKey(b))) ||
+    (a.series && seriesKey(a) === seriesKey(b) ? (a.seriesNo >= 0 ? a.seriesNo : 999) - (b.seriesNo >= 0 ? b.seriesNo : 999) : collator.compare(seriesKey(a), seriesKey(b))) ||
     yearCmp(a, b) || titleCmp(a, b));
 }
 
@@ -457,6 +508,8 @@ function matches(b, q) {
   if (selectedMeta.has("Sakprosa") && !includePolitics && politicsOnly(b)) return false;
   if (selectedOrigins.size && !b.origin.some((o) => selectedOrigins.has(o))) return false;
   if (excludedOrigins.size && b.origin.some((o) => excludedOrigins.has(o))) return false;
+  if (selectedCountries.size && !b.country.some((c) => selectedCountries.has(c))) return false;
+  if (excludedCountries.size && b.country.some((c) => excludedCountries.has(c))) return false;
   if (excludedTags.size && b.tags.some((t) => excludedTags.has(t))) return false;
   for (const t of selectedTags) if (!b.tags.includes(t)) return false;
   if (statusFilter === "read" && !(statusReader ? (b.readBy || []).includes(statusReader) : b.read)) return false;
@@ -464,11 +517,22 @@ function matches(b, q) {
   if (langFilter !== "all" && langOf(b) !== langFilter) return false;
   if (loanOnly && !b.loanTo) return false;
   if (missingFilter.size && ![...missingFilter].some((k) => isMissing(b, k))) return false;
-  if (!q) return true;
-  return b.author.toLowerCase().includes(q) || displayAuthor(b.author).toLowerCase().includes(q) || b.title.toLowerCase().includes(q) ||
-    (b.isbn || "").includes(q) || b.tags.some((t) => t.toLowerCase().includes(q)) || b.origin.some((o) => o.toLowerCase().includes(q)) ||
-    (b.note || "").toLowerCase().includes(q) || (b.readBy || []).some((n) => n.toLowerCase().includes(q)) ||
-    (b.series || "").toLowerCase().includes(q) || (b.loanTo || "").toLowerCase().includes(q);
+  return queryMatch(q, (t) => {
+    const f = fold(t), has = (x) => fold(x).includes(f);
+    return has(b.author) || has(displayAuthor(b.author)) || has(b.title) || (b.isbn || "").includes(t) || b.tags.some(has) || b.origin.some(has) || b.country.some((c) => has(countryName(c))) ||
+      has(b.note) || (b.readBy || []).some(has) || has(b.series) || has(b.loanTo);
+  });
+}
+// Sökning: semikolon delar upp i flera villkor som alla måste uppfyllas; "-ord" utesluter träffar på ordet.
+// "ryskt; poli" = ryskt OCH poli · "ryskt; -poli" = ryskt men inte poli.
+function queryMatch(q, test) {
+  for (const raw of String(q || "").split(";")) {
+    const t = raw.trim();
+    if (!t || t === "-") continue;
+    if (t[0] === "-") { const n = t.slice(1).trim(); if (n && test(n)) return false; }
+    else if (!test(t)) return false;
+  }
+  return true;
 }
 
 // ---------- Rendering ----------
@@ -479,6 +543,9 @@ function renderChips() {
   for (const o of [...selectedOrigins]) if (!origins.has(o)) selectedOrigins.delete(o);
   for (const t of [...excludedTags]) if (!counts.has(t)) excludedTags.delete(t);
   for (const o of [...excludedOrigins]) if (!origins.has(o)) excludedOrigins.delete(o);
+  const cset = new Set(books.flatMap((b) => b.country));
+  for (const c of [...selectedCountries]) if (!cset.has(c)) selectedCountries.delete(c);
+  for (const c of [...excludedCountries]) if (!cset.has(c)) excludedCountries.delete(c);
   // Rad 3: metataggar
   const el = $("chips");
   el.style.display = books.length ? "flex" : "none";
@@ -516,14 +583,15 @@ function renderChips() {
     ...(loanOnly ? [["loan", "Utlånade"]] : []),
     ...[...missingFilter].map((k) => ["m", k]),
     ...[...selectedOrigins].map((o) => ["o", o]), ...[...excludedOrigins].map((o) => ["xo", o]),
+    ...[...selectedCountries].map((o) => ["c", o]), ...[...excludedCountries].map((o) => ["xc", o]),
     ...[...selectedTags].map((t) => ["t", t]), ...[...excludedTags].map((t) => ["xt", t])];
   act.style.display = active.length ? "flex" : "none";
   act.innerHTML = "";
-  const sets = { o: selectedOrigins, t: selectedTags, xo: excludedOrigins, xt: excludedTags };
+  const sets = { o: selectedOrigins, t: selectedTags, xo: excludedOrigins, xt: excludedTags, c: selectedCountries, xc: excludedCountries };
   for (const [k, v] of active) {
     const c = document.createElement("button");
     c.className = "chip removable " + (k.startsWith("x") ? "excluded" : "on");
-    c.textContent = (k.startsWith("x") ? "Ej " : "") + (k === "m" ? "Saknar " + MISSING.find((x) => x[0] === v)[1] : v) + " ✕";
+    c.textContent = (k.startsWith("x") ? "Ej " : "") + (k === "m" ? "Saknar " + MISSING.find((x) => x[0] === v)[1] : k.endsWith("c") ? countryName(v) : v) + " ✕";
     c.onclick = () => {
       if (k === "l") langFilter = "all"; else if (k === "loan") loanOnly = false; else if (k === "m") missingFilter.delete(v); else sets[k].delete(v);
       renderChips(); renderList();
@@ -545,6 +613,7 @@ function renderChips() {
 
 function clearFilters() {
   selectedOrigins.clear(); selectedTags.clear(); excludedOrigins.clear(); excludedTags.clear(); langFilter = "all";
+  selectedCountries.clear(); excludedCountries.clear();
   loanOnly = false; missingFilter.clear();
   renderChips(); renderList();
 }
@@ -576,7 +645,7 @@ function openFilters() {
       lg.appendChild(c);
     }
     body.appendChild(lg);
-    const section = (title, hint, entries, inc, exc) => {
+    const section = (title, hint, entries, inc, exc, label = (v) => v) => {
       head(title, hint);
       const g = document.createElement("div");
       g.className = "sugg";
@@ -584,7 +653,7 @@ function openFilters() {
         const c = document.createElement("button");
         const st = inc.has(v) ? "on" : exc.has(v) ? "excluded" : "";
         c.className = "chip " + st;
-        c.textContent = (st === "excluded" ? "Ej " : "") + `${v} (${n})`;
+        c.textContent = (st === "excluded" ? "Ej " : "") + `${label(v)} (${n})`;
         c.onclick = () => {
           if (inc.has(v)) { inc.delete(v); exc.add(v); }
           else if (exc.has(v)) exc.delete(v);
@@ -597,7 +666,8 @@ function openFilters() {
       body.appendChild(g);
     };
     section("Ursprung", "1 tryck: visa · 2: dölj · 3: av", originCounts(), selectedOrigins, excludedOrigins);
-    const tags = tagCounts().filter(([t]) => !META.includes(t)).sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
+    section("Land", "1 tryck: visa · 2: dölj · 3: av", countryCounts(), selectedCountries, excludedCountries, countryName);
+    const tags = tagCounts().filter(([t]) => !META.includes(t));
     section("Taggar", "1 tryck: visa (alla valda) · 2: dölj · 3: av", tags, selectedTags, excludedTags);
     // Övrigt: utlånade och böcker som saknar uppgifter (någon av de valda).
     head("Övrigt", "");
@@ -608,7 +678,7 @@ function openFilters() {
     for (const [k, label] of MISSING) toggleChip(`Saknar ${label} (${books.filter((b) => isMissing(b, k)).length})`, missingFilter.has(k),
       () => { missingFilter.has(k) ? missingFilter.delete(k) : missingFilter.add(k); });
     body.appendChild(og);
-    const n = selectedOrigins.size + selectedTags.size + excludedOrigins.size + excludedTags.size + (langFilter !== "all" ? 1 : 0) + (loanOnly ? 1 : 0) + missingFilter.size;
+    const n = selectedOrigins.size + selectedTags.size + excludedOrigins.size + excludedTags.size + selectedCountries.size + excludedCountries.size + (langFilter !== "all" ? 1 : 0) + (loanOnly ? 1 : 0) + missingFilter.size;
     const res = document.createElement("p");
     res.className = "muted";
     res.textContent = `${plural(books.filter((b) => matches(b, query.toLowerCase())).length)} matchar`;
@@ -638,11 +708,14 @@ function readButton(b) {
   const label = st === "me" ? "Markera som oläst för " + (me || "dig") : st === "other" ? `Läst av ${others.join(" och ") || "någon annan"} – markera som läst av ${me}` : "Markera som läst";
   return `<button class="icon-btn read-btn ${st === "me" ? "on" : st === "other" ? "other" : ""}" aria-label="${esc(label)}" title="${esc(label)}">${st === "none" ? ICON_UNREAD : ICON_READ}</button>`;
 }
+// Sökning utan hänsyn till accenter: "kristof" hittar "Kristóf", "zizek" hittar "Žižek".
+const FOLD = { "ø": "o", "æ": "ae", "œ": "oe", "ł": "l", "đ": "d", "ß": "ss", "ı": "i" };
+const fold = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[øæœłđßı]/g, (c) => FOLD[c]);
 const MONTHS = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
 const fmtDate = (ms) => { const d = new Date(ms); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
 // Serieraden visas inte när titeln redan börjar med serienamnet (flerbandsverk: "Krig och fred, del 2").
 const seriesText = (b) => !b.series || b.title.toLowerCase().startsWith(b.series.trim().toLowerCase()) ? "" :
-  b.series + (b.seriesNo ? ", del " + String(b.seriesNo).replace(".", ",") : "");
+  b.series + (b.seriesNo >= 0 ? ", del " + String(b.seriesNo).replace(".", ",") : "");
 function bookRow(b, grouped) {
   const row = document.createElement("div");
   const sel = selectMode && selected.has(b.id);
@@ -732,14 +805,14 @@ function refreshAll() {
   $("wishKindGroup").style.display = wish ? "" : "none";
   // I önskelistan och statistiken: tillbakapil i titelraden i stället för önskelisteknappen (sparar en rad).
   $("backBtn").hidden = mode === "library";
-  $("wishBtn").style.display = wish ? "none" : "";
   // Statistiken är en egen vy utan sök, filter och knappar.
+  // Statistiken har filter (kategori, läst-status, filterknappen) men ingen sökruta och inga lägg till-knappar.
   for (const id of ["searchWrap", "count"]) $(id).style.display = stats ? "none" : "";
-  document.querySelector(".toolrow").style.display = stats ? "none" : "";
-  document.querySelector(".fabs").style.display = stats || selectMode ? "none" : "";
+  $("wishBtn").style.display = wish || stats ? "none" : "";
+  document.querySelector(".fabs").style.display = selectMode ? "none" : "";
+  for (const id of ["scanBtn", "addBtn"]) $(id).style.display = stats ? "none" : "";
   $("filterBtn").style.display = wish ? "none" : "";
-  if (stats) { $("chips").style.display = "none"; $("activeFilters").style.display = "none"; }
-  else if (wish) { renderWishChips(); $("activeFilters").style.display = "none"; } else renderChips();
+  if (wish) { renderWishChips(); $("activeFilters").style.display = "none"; } else renderChips();
   renderList();
   renderSelBar();
   renderMenu();
@@ -757,45 +830,33 @@ function renderMenu() {
   const m = $("menu");
   const wish = mode === "wish";
   let items;
-  if (mode === "stats") items = [["Tillbaka till biblioteket", () => setMode("library")]];
+  // Fäll ut/ihop: en rad som växlar. Är någon författare utfälld står det "Fäll ihop alla".
+  const foldItem = () => {
+    const set = wish ? expandedWish : expanded;
+    const keys = new Set((wish ? wishes.filter((w) => w.kind === wishKind) : books).map(groupKey));
+    return keys.size && [...keys].every((k) => set.has(k))
+      ? ["Fäll ihop alla författare", () => { set.clear(); renderList(); renderMenu(); }]
+      : ["Fäll ut alla författare", () => { (wish ? wishes.filter((w) => w.kind === wishKind) : books).forEach((x) => set.add(groupKey(x))); renderList(); renderMenu(); }];
+  };
+  if (mode === "stats") items = [["Tillbaka till biblioteket", () => setMode("library")], ["Inställningar …", settingsDialog]];
   else if (wish) items = [
-    ["Skanna streckkod", startScan],
-    ["Har vi den? Skanna och kolla", () => startScan(true)],
     ["Dela önskelistan som text", shareWishes],
     [`Dela presenttips (${wishes.filter((w) => w.gift).length})`, () => shareWishes(true)],
-    ["Importera önskelista (Excel)", () => { importTarget = "wish"; $("importInput").click(); }],
-    ["Exportera önskelista", exportWishes],
-    ["Fäll ut alla författare", () => { wishes.filter((w) => w.kind === wishKind).forEach((w) => expandedWish.add(groupKey(w))); renderList(); }],
-    ["Fäll ihop alla författare", () => { expandedWish.clear(); renderList(); }],
+    foldItem(),
+    ["Excel …", excelDialog],
+    ["Inställningar …", settingsDialog],
   ];
   else {
     items = [
-      ["Skanna streckkod", startScan],
-      ["Har vi den? Skanna och kolla", () => startScan(true)],
       ["Vad ska jag läsa?", randomBook],
       ["Statistik", () => setMode("stats")],
-      ["Markera flera (redigera, dela tipslista)", enterSelect],
+      ["Markera flera", enterSelect],
       ["Dela listan som text", shareLibrary],
       [`Sortera: ${SORTS.find((x) => x[0] === sortMode)[1]}`, chooseSort],
     ];
-    if (sortMode === "author") {
-      items.push(["Fäll ut alla författare", () => { books.forEach((b) => expanded.add(groupKey(b))); renderList(); }]);
-      items.push(["Fäll ihop alla författare", () => { expanded.clear(); renderList(); }]);
-    }
-    items.push(
-      ["Hantera taggar", manageTags],
-      [`Hämta sidantal och år (${books.filter(needsFill).length} saknas)`, fetchAllPages],
-      [`Hämta ursprung (${originCandidates().length} okända)`, fetchAllOrigins],
-      ["Importera Excel", () => { importTarget = "library"; $("importInput").click(); }],
-      ["Exportera Excel", chooseExport],
-      ["Ändringslogg", showLog],
-      [`Läsare på den här enheten: ${currentReader() || "inte vald"}`, () => askReader(() => refreshAll())]);
-    const oldOrigin = books.filter((b) => b.tags.some((t) => ORIGINS.includes(t))).length;
-    if (oldOrigin) items.push([`Flytta ursprungstaggar till Ursprung (${oldOrigin})`, migrateOriginTags]);
+    if (sortMode === "author") items.push(foldItem());
+    items.push(["Excel …", excelDialog], ["Verktyg …", toolsDialog], ["Inställningar …", settingsDialog]);
   }
-  items.push(["Tema", chooseTheme]);
-  if (mode === "library") items.push(["Radera alla böcker", confirmDeleteAll]);
-  if (user) items.push([`Logga ut (${user.email})`, () => signOut(auth)]);
   m.innerHTML = "";
   for (const [label, fn] of items) {
     const b = document.createElement("button");
@@ -803,6 +864,46 @@ function renderMenu() {
     b.onclick = () => { m.classList.remove("open"); fn(); };
     m.appendChild(b);
   }
+}
+// Samlingsdialoger för menyn: en lista med stora knappar (lättare att träffa än undermenyer på telefon).
+function listDialog(title, entries, note) {
+  const body = document.createElement("div");
+  if (note) { const p = document.createElement("p"); p.className = "muted small"; p.textContent = note; body.appendChild(p); }
+  const d = dialog({ title, body, buttons: [{ label: "Stäng" }] });
+  for (const [label, fn, cls] of entries) {
+    const b = document.createElement("button");
+    b.className = "list-choice" + (cls ? " " + cls : "");
+    b.textContent = label;
+    b.onclick = () => { d.close(); fn(); };
+    body.appendChild(b);
+  }
+}
+function excelDialog() {
+  const wish = mode === "wish";
+  listDialog("Excel", [
+    [wish ? "Importera önskelista" : "Importera böcker", () => { importTarget = wish ? "wish" : "library"; $("importInput").click(); }],
+    [wish ? "Exportera önskelista" : "Exportera biblioteket", wish ? exportWishes : chooseExport],
+  ], wish ? "" : "En export av hela biblioteket får önskelistan som en andra flik.");
+}
+function toolsDialog() {
+  const entries = [
+    ["Hantera taggar", manageTags],
+    [`Hämta sidantal och år (${books.filter(needsFill).length} saknas)`, fetchAllPages],
+    [`Hämta ursprung och land (${originCandidates().length} saknar)`, fetchAllOrigins],
+    ["Ändringslogg", showLog],
+  ];
+  const oldOrigin = books.filter((b) => b.tags.some((t) => ORIGINS.includes(t))).length;
+  if (oldOrigin) entries.push([`Flytta ursprungstaggar till Ursprung (${oldOrigin})`, migrateOriginTags]);
+  entries.push(["Radera alla böcker", confirmDeleteAll, "danger"]);
+  listDialog("Verktyg", entries);
+}
+function settingsDialog() {
+  const entries = [
+    [`Läsare på den här enheten: ${currentReader() || "inte vald"}`, () => askReader(() => refreshAll())],
+    ["Tema", chooseTheme],
+  ];
+  if (user) entries.push([`Logga ut (${user.email})`, () => signOut(auth)]);
+  listDialog("Inställningar", entries);
 }
 $("menuBtn").onclick = (e) => { e.stopPropagation(); $("menu").classList.toggle("open"); };
 document.addEventListener("click", (e) => { if (!$("menu").contains(e.target)) $("menu").classList.remove("open"); });
@@ -1001,11 +1102,41 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   let origin = book ? [...book.origin] : [...(prefill?.origin || [])];
   const fO = document.createElement("div");
   fO.className = "field origin-field";
-  fO.innerHTML = `<label>Ursprung (författarens)</label><div class="sugg"></div><button class="btn-text small fetch-origin">Hämta ursprung</button>`;
+  fO.innerHTML = `<label>Ursprung (författarens)</label><div class="sugg"></div><button class="btn-text small fetch-origin">Hämta ursprung och land</button>`;
   const oBox = fO.querySelector(".sugg");
+  // Land (författarens): ett eller flera, sätts för alla författarens böcker.
+  ensureCountryList();
+  let country = book ? [...book.country] : [...(prefill?.country || [])];
+  const fC = document.createElement("div");
+  fC.className = "field origin-field country-field";
+  fC.innerHTML = `<label>Land (författarens, gäller alla hens böcker)</label><div class="sugg c-box"></div><input class="in-country" list="countryList" placeholder="Lägg till land …" autocomplete="off">`;
+  const cBox = fC.querySelector(".c-box"), inC = fC.querySelector(".in-country");
+  const drawCountries = () => {
+    cBox.innerHTML = "";
+    for (const c of country) {
+      const b = document.createElement("button");
+      b.className = "chip on removable";
+      b.textContent = countryName(c) + " ✕";
+      b.title = "Ta bort";
+      b.onclick = () => { country = country.filter((x) => x !== c); drawCountries(); };
+      cBox.appendChild(b);
+    }
+    if (!country.length) cBox.innerHTML = `<span class="muted small">Inget land valt</span>`;
+  };
+  const addCountry = () => {
+    const v = inC.value.trim();
+    if (!v) return;
+    const cs = parseCountries(v);
+    if (!cs.length) { toast(`Hittar inget land som heter ”${v}”`); return; }
+    country = [...new Set([...country, ...cs])].slice(0, LIMITS.country);
+    inC.value = ""; drawCountries();
+  };
+  inC.addEventListener("change", addCountry);
+  inC.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addCountry(); } });
+  drawCountries();
   const drawOrigins = () => {
     oBox.innerHTML = "";
-    const all = [...new Set([...ORIGINS, ...originCounts().map((x) => x[0]), ...origin])];
+    const all = [...new Set([...ORIGINS, ...originCounts().map((x) => x[0]), ...origin])].sort(collator.compare);
     for (const o of all) {
       const c = document.createElement("button");
       c.className = "chip" + (origin.includes(o) ? " on" : "");
@@ -1031,28 +1162,36 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   // Bokserie och del
   const serRow = document.createElement("div");
   serRow.className = "field-row";
-  const ser0 = book ? book.series : (prefill?.series || ""), no0 = book ? book.seriesNo : (prefill?.seriesNo || 0);
+  const ser0 = book ? book.series : (prefill?.series || ""), no0 = book ? (book.series ? book.seriesNo : -1) : (prefill?.series ? prefill.seriesNo ?? -1 : -1);
   serRow.innerHTML = `<div class="field grow"><label>Serie (valfritt)</label><input class="in-series" maxlength="200" list="seriesList"></div>` +
     `<div class="field narrow"><label>Del</label><input class="in-no" inputmode="decimal"></div>` +
     `<datalist id="seriesList">${[...new Set(books.map((b) => b.series).filter(Boolean))].sort(collator.compare).map((x) => `<option value="${esc(x)}">`).join("")}</datalist>`;
   const inSer = serRow.querySelector(".in-series"), inNo = serRow.querySelector(".in-no");
-  inSer.value = ser0 || ""; inNo.value = no0 ? String(no0).replace(".", ",") : "";
+  inSer.value = ser0 || ""; inNo.value = no0 >= 0 ? String(no0).replace(".", ",") : "";
   // Utlånad: namn och datum (dagens datum fylls i när ett namn skrivs in)
   const loanRow = document.createElement("div");
   loanRow.className = "field-row";
   const toIso = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   loanRow.innerHTML = `<div class="field grow"><label>Utlånad till</label><input class="in-loan" maxlength="100"></div>` +
-    `<div class="field narrow2"><label>Sedan</label><input class="in-loandate" type="date"></div>`;
+    `<div class="field narrow2 date-field"><label>Sedan</label><input class="in-loandate" type="date"><button type="button" class="clear-date" aria-label="Ta bort datumet" title="Ta bort datumet">✕</button></div>`;
   const inLoan = loanRow.querySelector(".in-loan"), inLoanD = loanRow.querySelector(".in-loandate");
   inLoan.value = book ? book.loanTo : "";
   inLoanD.value = book && book.loanDate ? toIso(book.loanDate) : "";
-  inLoan.addEventListener("input", () => { if (inLoan.value.trim() && !inLoanD.value) inLoanD.value = toIso(Date.now()); if (!inLoan.value.trim()) inLoanD.value = ""; });
+  // Dagens datum fylls i när man börjar skriva ett namn i ett tomt fält. Krysset tar bort datumet (utlånad, datum okänt).
+  let hadLoan = !!inLoan.value.trim();
+  inLoan.addEventListener("input", () => {
+    const has = !!inLoan.value.trim();
+    if (has && !hadLoan && !inLoanD.value) inLoanD.value = toIso(Date.now());
+    if (!has) inLoanD.value = "";
+    hadLoan = has;
+  });
+  loanRow.querySelector(".clear-date").onclick = () => { inLoanD.value = ""; };
   const fNote = document.createElement("div");
   fNote.className = "field";
   fNote.innerHTML = `<label>Anteckning</label><textarea rows="3" maxlength="3000"></textarea>`;
   const inNote = fNote.querySelector("textarea");
   inNote.value = book ? (book.note || "") : "";
-  body.append(fA, fT, fI, langRow, serRow, fO, sw, who, fG, fNote, loanRow);
+  body.append(fA, fT, fI, langRow, serRow, fO, fC, sw, who, fG, fNote, loanRow);
   const inA = fA.querySelector("input"), inT = fT.querySelector("input"), inI = fI.querySelector("input"), inG = fG.querySelector("textarea");
   // Taggrutan växer med texten; Enter ger inte ny rad.
   const growTags = () => { inG.style.height = "auto"; inG.style.height = inG.scrollHeight + 2 + "px"; };
@@ -1073,15 +1212,21 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   fetchO.onclick = async () => {
     const a = inA.value.trim();
     if (!a) { toast("Fyll i författare först"); return; }
-    const known = sameAuthorOrigin(a);
-    if (known) { origin = [...known]; drawOrigins(); return; }
+    const known = sameAuthorOrigin(a), knownC = authorCountry(a);
+    if (known && knownC.length) { origin = [...known]; country = knownC; drawOrigins(); drawCountries(); return; }
     fetchO.textContent = "Söker …"; fetchO.disabled = true;
-    const o = await getOrigin(naturalName(a)).catch(() => []);
+    const p = await getAuthorPlace(naturalName(a)).catch(() => ({ origin: [], country: [] }));
+    const o = known || p.origin, c = knownC.length ? knownC : p.country;
     fetchO.disabled = false;
-    fetchO.textContent = o.length ? "Hämta ursprung" : "Hittade inget";
-    if (o.length) { origin = o; drawOrigins(); }
+    fetchO.textContent = o.length || c.length ? "Hämta ursprung och land" : "Hittade inget";
+    if (o.length) { origin = [...o]; drawOrigins(); }
+    if (c.length) { country = [...c]; drawCountries(); }
   };
-  inA.addEventListener("change", () => { if (!origin.length) { const k = sameAuthorOrigin(inA.value.trim()); if (k) { origin = [...k]; drawOrigins(); } } });
+  inA.addEventListener("change", () => {
+    const a = inA.value.trim();
+    if (!origin.length) { const k = sameAuthorOrigin(a); if (k) { origin = [...k]; drawOrigins(); } }
+    if (!country.length) { const k = authorCountry(a); if (k.length) { country = k; drawCountries(); } }
+  });
   // Föreslagna taggar: de som redan är med är markerade, tryck igen för att ta bort.
   const markTags = () => {
     const cur = parseTags(inG.value).map((x) => x.toLowerCase());
@@ -1147,21 +1292,24 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
         }
         const pages = parseInt(inP.value, 10) || 0, language = selLang.value, note = inNote.value.trim();
         const year = parseYear(inY.value);
-        const series = inSer.value.trim(), seriesNo = series ? num1(inNo.value) : 0;
+        // Tom del = i serien utan nummer (-1). "0" är en riktig del (t.ex. förhistoria) och sorteras före 1.
+        const series = inSer.value.trim(), seriesNo = series && inNo.value.trim() !== "" ? num1(inNo.value) : -1;
         const loanTo = inLoan.value.trim();
         // Datum från fältet (lokal tid, mitt på dagen); behåll exakt tid om datumet inte ändrats.
         let loanDate = 0;
         if (loanTo) {
           const iso = inLoanD.value;
-          loanDate = book && book.loanDate && toIso(book.loanDate) === iso ? book.loanDate : iso ? new Date(iso + "T12:00:00").getTime() || Date.now() : Date.now();
+          loanDate = !iso ? 0 : book && book.loanDate && toIso(book.loanDate) === iso ? book.loanDate : new Date(iso + "T12:00:00").getTime() || 0;
         }
         if (!read) readBy = [];
         if (!book) {
-          addBookDoc({ author, title, tags, read, isbn, added: Date.now(), pages, language, note, readBy, origin, year, series, seriesNo, loanTo, loanDate });
+          addBookDoc({ author, title, tags, read, isbn, added: Date.now(), pages, language, note, readBy, origin, country, year, series, seriesNo, loanTo, loanDate });
+          const oc = otherCountryChanges(author, cleanFields({ country }).country, null);
+          if (oc.length) commit(oc, `Satte land för ${displayAuthor(author)}: ${country.map(countryName).join(", ")}`);
           if (fromWishId) { deleteWish(fromWishId); toast(`”${title}” flyttad från önskelistan till biblioteket`); }
           else setTimeout(() => checkWishAfterAdd(author, title), 300);
         } else {
-          const next = { author, title, tags, read, isbn, pages, language, note, readBy, origin, year, series, seriesNo, loanTo, loanDate };
+          const next = { author, title, tags, read, isbn, pages, language, note, readBy, origin, country, year, series, seriesNo, loanTo, loanDate };
           // Raderad på den andra telefonen medan dialogen var öppen?
           if (!books.some((b) => b.id === book.id)) {
             dialog({ title: "Boken är borttagen", body: "Boken togs bort på en annan enhet medan du redigerade den. Vill du spara den som en ny bok?",
@@ -1170,7 +1318,11 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
           }
           // Skicka bara det du faktiskt ändrat (jämfört med när dialogen öppnades), så att samtidiga ändringar från den andra telefonen inte skrivs över.
           const changed = Object.fromEntries(Object.entries(cleanFields(next)).filter(([k, v]) => !sameVal(v, book[k])));
-          if (Object.keys(changed).length) updateBookDoc(book.id, changed);
+          const oc = changed.country ? otherCountryChanges(author, changed.country, book.id) : [];
+          if (oc.length) {
+            const chs = [bookChange(book.id, changed), ...oc].filter(Boolean);
+            commit(chs, `Ändrade ”${short(title)}” och satte land för ${displayAuthor(author)}: ${changed.country.map(countryName).join(", ") || "inget"} (${plural(oc.length + 1)})`);
+          } else if (Object.keys(changed).length) updateBookDoc(book.id, changed);
         }
         expanded.add(groupKey({ author }));
         if (fromScan) snackbar(`”${title}” sparad`, "Skanna nästa", () => startScan(false), 6000);
@@ -1224,9 +1376,14 @@ let scanStream = null;
 let scanning = false;
 let scanCheck = false; // "Har vi den?": bara kolla, lägg inte till
 
-async function startScan(check = false) {
-  scanCheck = check === true;
+function setScanMode(check) {
+  scanCheck = check;
   $("scanHint").textContent = scanCheck ? "Har vi den? Rikta kameran mot streckkoden" : "Rikta kameran mot bokens streckkod";
+  for (const b of document.querySelectorAll("#scanTabs button")) b.classList.toggle("on", (b.dataset.m === "check") === scanCheck);
+}
+for (const b of document.querySelectorAll("#scanTabs button")) b.onclick = () => setScanMode(b.dataset.m === "check");
+async function startScan(check = false) {
+  setScanMode(check === true);
   if (!("BarcodeDetector" in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     manualIsbn("Den här webbläsaren kan inte skanna streckkoder (gäller iPhone). Skriv in ISBN-numret, så hämtas författare och titel.");
     return;
@@ -1276,6 +1433,14 @@ $("scanBtn").onclick = () => startScan(false);
 function manualIsbn(note) {
   const body = document.createElement("div");
   if (note) { const n = document.createElement("div"); n.className = "note"; n.style.marginTop = "0"; n.textContent = note; body.appendChild(n); }
+  // Samma val som i kameravyn: lägga till eller bara kolla om vi har boken.
+  const tabs = document.createElement("div");
+  tabs.className = "seg scan-seg";
+  tabs.innerHTML = `<button data-m="add">Lägg till</button><button data-m="check">Har vi den?</button>`;
+  const drawTabs = () => tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", (b.dataset.m === "check") === scanCheck));
+  tabs.querySelectorAll("button").forEach((b) => (b.onclick = () => { setScanMode(b.dataset.m === "check"); drawTabs(); }));
+  drawTabs();
+  body.appendChild(tabs);
   const f = field("ISBN", "", 'inputmode="numeric"');
   body.appendChild(f);
   const inp = f.querySelector("input");
@@ -1340,12 +1505,15 @@ function invertName(n) {
   const p = String(n).split(",").map((s) => s.trim()).filter((s) => s && !/\d/.test(s));
   return p.length >= 2 ? p[1] + " " + p[0] : (p[0] || "");
 }
-// Ursprung vid skanning: författarens andra böcker i biblioteket först, annars Wikidata (max 10 s).
-async function lookupOrigin(author) {
-  if (!author) return [];
+// Ursprung och land vid skanning: författarens andra böcker i biblioteket först, annars Wikidata (max 10 s).
+async function lookupPlace(author) {
+  const none = { origin: [], country: [] };
+  if (!author) return none;
   const own = books.find((x) => x.origin.length && sameAuthor(x.author, author));
-  if (own) return [...own.origin];
-  return Promise.race([getOrigin(author).catch(() => []), new Promise((r) => setTimeout(() => r([]), 10000))]);
+  const ownC = authorCountry(author);
+  if (own && ownC.length) return { origin: [...own.origin], country: ownC };
+  const p = await Promise.race([getAuthorPlace(naturalName(author)).catch(() => none), new Promise((r) => setTimeout(() => r(none), 10000))]);
+  return { origin: own ? [...own.origin] : p.origin, country: ownC.length ? ownC : p.country };
 }
 async function lookupBasic(isbn) {
   const sources = [
@@ -1364,11 +1532,12 @@ async function lookup(isbn) {
   if (found) {
     const [pages, origin, year] = await Promise.all([
       found.pages ? found.pages : Promise.race([fetchPages({ isbn, title: found.title, author: found.author }).catch(() => 0), new Promise((r) => setTimeout(() => r(0), 10000))]),
-      lookupOrigin(found.author),
+      lookupPlace(found.author),
       Promise.race([fetchYear(found).catch(() => null), new Promise((r) => setTimeout(() => r(null), 10000))])
     ]);
     found.pages = pages || 0;
-    found.origin = origin;
+    found.origin = origin.origin;
+    found.country = origin.country;
     found.year = year || 0;
   }
   return found;
@@ -1480,6 +1649,7 @@ const H = {
   language: ["språk", "sprak", "language", "lang"],
   pages: ["sidor", "sidantal", "antal sidor", "pages"],
   origin: ["ursprung", "origin", "härkomst", "harkomst", "nationalitet"],
+  country: ["land", "länder", "lander", "country", "countries"],
   year: ["år", "ar", "utgiven", "utgivningsår", "utgivningsar", "publiceringsår", "publikationsår", "publikationsar", "year", "published"],
   readBy: ["läst av", "last av", "read by"],
   series: ["serie", "series", "bokserie"],
@@ -1528,9 +1698,9 @@ function toRows(grid) {
   const find = (names) => { const i = header.findIndex((v) => names.includes(norm(v))); return i < 0 ? null : i; };
   let aCol = find(H.author), tCol = find(H.title);
   const gCol = find(H.tags), sCol = find(H.status), iCol = find(H.isbn), nCol = find(H.note);
-  const lCol = find(H.language), pCol = find(H.pages), rbCol = find(H.readBy), oCol = find(H.origin), yCol = find(H.year);
+  const lCol = find(H.language), pCol = find(H.pages), rbCol = find(H.readBy), oCol = find(H.origin), yCol = find(H.year), cCol = find(H.country);
   const seCol = find(H.series), snCol = find(H.seriesNo), loCol = find(H.loanTo), giCol = find(H.gift);
-  const hasHeader = [aCol, tCol, gCol, sCol, iCol, nCol, lCol, pCol, rbCol, oCol, yCol, seCol, snCol, loCol].some((x) => x !== null);
+  const hasHeader = [aCol, tCol, gCol, sCol, iCol, nCol, lCol, pCol, rbCol, oCol, yCol, seCol, snCol, loCol, cCol].some((x) => x !== null);
   if (aCol === null && tCol === null) { aCol = 0; tCol = 1; }
   else if (aCol === null) aCol = tCol === 0 ? 1 : 0;
   else if (tCol === null) tCol = aCol === 1 ? 0 : 1;
@@ -1548,12 +1718,14 @@ function toRows(grid) {
     const pages = pCol === null ? 0 : (parseInt(String(r[pCol]).replace(/\D/g, ""), 10) || 0);
     const readBy = rbCol === null ? [] : READERS.filter((n) => String(r[rbCol] || "").toLowerCase().includes(n.toLowerCase()));
     const origin = oCol === null ? [] : parseTags(r[oCol] || "");
+    const country = cCol === null ? [] : parseCountries(r[cCol] || "");
     const year = yCol === null ? 0 : parseYear(r[yCol]);
     const series = seCol === null ? "" : (r[seCol] || "").trim();
-    const seriesNo = snCol === null ? 0 : num1(String(r[snCol] || "").replace(/[^\d.,]/g, ""));
+    const snRaw = snCol === null ? "" : String(r[snCol] ?? "").replace(/[^\d.,]/g, "");
+    const seriesNo = !series || snRaw === "" ? -1 : num1(snRaw);
     const loanTo = loCol === null ? "" : (r[loCol] || "").trim();
     const gift = giCol !== null && /^(ja|j|x|yes|y|1|true|sant)$/i.test(String(r[giCol] || "").trim());
-    out.push({ author, title, tags, read: readBy.length ? true : read, isbn, note, language, pages, readBy, origin, year, series, seriesNo, loanTo, gift });
+    out.push({ author, title, tags, read: readBy.length ? true : read, isbn, note, language, pages, readBy, origin, country, year, series, seriesNo, loanTo, gift });
   }
   return out;
 }
@@ -1629,6 +1801,7 @@ function planImport(rows, common, replace = false) {
     if (!ex) {
       const data = toData({ author: r.author, title: r.title, tags: ops.add, read: r.read ?? false, isbn: r.isbn, added: now + added,
         language: r.language, pages: r.pages, note: r.note, readBy: r.readBy, origin: r.origin, year: r.year,
+        country: (r.country || []).length ? r.country : authorCountry(r.author),
         series: r.series, seriesNo: r.seriesNo, loanTo: r.loanTo, loanDate: r.loanTo ? now : 0 });
       const id = doc(booksCol).id;
       changes.push({ c: "books", id, b: null, a: data });
@@ -1648,6 +1821,7 @@ function planImport(rows, common, replace = false) {
       if (r.origin.length && !sameVal([...r.origin].sort(), [...ex.origin].sort())) f.origin = r.origin;
       if (r.language && r.language !== ex.language) f.language = r.language;
     } else if (!ex.origin.length && r.origin.length) f.origin = r.origin;
+    if ((r.country || []).length && (replace ? !sameVal([...r.country].sort(), [...ex.country].sort()) : !ex.country.length)) f.country = r.country;
     if (r.read === true && !ex.read) f.read = true;
     if (!ex.isbn && r.isbn) f.isbn = r.isbn;
     if (!ex.language && r.language) f.language = r.language;
@@ -1655,7 +1829,7 @@ function planImport(rows, common, replace = false) {
     if (!ex.year && r.year) f.year = r.year;
     if (!ex.note && r.note) f.note = r.note;
     if (!ex.series && r.series) f.series = r.series;
-    if (!ex.seriesNo && r.seriesNo) f.seriesNo = r.seriesNo;
+    if (r.series && r.seriesNo >= 0 && !(ex.series && ex.seriesNo >= 0)) f.seriesNo = r.seriesNo;
     if (!ex.loanTo && r.loanTo) { f.loanTo = r.loanTo; f.loanDate = now; }
     const rb = [...new Set([...(ex.readBy || []), ...(r.readBy || [])])];
     if (rb.length !== (ex.readBy || []).length) { f.readBy = rb; if (!ex.read) f.read = true; }
@@ -1684,11 +1858,11 @@ function chooseExport() {
 // Hela biblioteket exporteras med önskelistan som en andra flik.
 function exportBooks(list, withWishes = false) {
   if (typeof XLSX === "undefined") { toast("Exporten misslyckades"); return; }
-  const aoa = [["Författare", "Titel", "Taggar", "Ursprung", "Språk", "År", "Status", "Läst av", "Sidor", "ISBN", "Serie", "Del", "Utlånad till", "Anteckning"]].concat(
-    list.map((b) => [b.author, b.title, b.tags.join(", "), b.origin.join(", "), b.language || "", b.year || "", b.read ? "Läst" : "Oläst",
-      (b.readBy || []).join(", "), b.pages || "", b.isbn || "", b.series || "", b.seriesNo || "", b.loanTo || "", b.note || ""]));
+  const aoa = [["Författare", "Titel", "Taggar", "Ursprung", "Land", "Språk", "År", "Status", "Läst av", "Sidor", "ISBN", "Serie", "Del", "Utlånad till", "Anteckning"]].concat(
+    list.map((b) => [b.author, b.title, b.tags.join(", "), b.origin.join(", "), countriesText(b), b.language || "", b.year || "", b.read ? "Läst" : "Oläst",
+      (b.readBy || []).join(", "), b.pages || "", b.isbn || "", b.series || "", b.series && b.seriesNo >= 0 ? b.seriesNo : "", b.loanTo || "", b.note || ""]));
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws["!cols"] = [{ wch: 30 }, { wch: 45 }, { wch: 25 }, { wch: 22 }, { wch: 10 }, { wch: 6 }, { wch: 8 }, { wch: 16 }, { wch: 7 }, { wch: 16 }, { wch: 24 }, { wch: 5 }, { wch: 16 }, { wch: 40 }];
+  ws["!cols"] = [{ wch: 30 }, { wch: 45 }, { wch: 25 }, { wch: 22 }, { wch: 18 }, { wch: 10 }, { wch: 6 }, { wch: 8 }, { wch: 16 }, { wch: 7 }, { wch: 16 }, { wch: 24 }, { wch: 5 }, { wch: 16 }, { wch: 40 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Böcker");
   const nw = withWishes ? wishes.length : 0;
@@ -1793,7 +1967,7 @@ function renderWishChips() {
 }
 // Önskelistans författare är stängda från början; "Fäll ut alla" i menyn öppnar dem.
 const expandedWish = new Set();
-const wishMatches = (w, q) => (!giftOnly || w.gift) && (!q || w.author.toLowerCase().includes(q) || displayAuthor(w.author).toLowerCase().includes(q) || w.title.toLowerCase().includes(q) || w.note.toLowerCase().includes(q));
+const wishMatches = (w, q) => (!giftOnly || w.gift) && queryMatch(q, (t) => [w.author, displayAuthor(w.author), w.title, w.note].some((x) => fold(x).includes(fold(t))));
 const wishSort = (a, b) => collator.compare(authorSortKey(a), authorSortKey(b)) || (a.title ? 1 : 0) - (b.title ? 1 : 0) || collator.compare(a.title, b.title);
 function renderWishList() {
   const q = query.toLowerCase();
@@ -2068,13 +2242,42 @@ function showTips(author, refresh = false) {
       r.onclick = () => { d.close(); editBook(b); };
       own.appendChild(r);
     }
-    // Luckor i bokserier: "Saknar del 3".
+    // Luckor i bokserier: visas som förslag med knapp till önskelistan. Titlarna hämtas från Wikidata när serien finns där,
+    // och då syns även delar efter den sista man har (t.ex. Platon del 4–6).
     const ser = new Map();
-    for (const b of mineSorted) if (b.series && b.seriesNo) { const k = b.series.trim(); if (!ser.has(k)) ser.set(k, new Set()); ser.get(k).add(Math.floor(b.seriesNo)); }
-    for (const [name, nos] of ser) {
-      const max = Math.max(...nos), miss = [];
-      for (let i = 1; i < max; i++) if (!nos.has(i)) miss.push(i);
-      if (miss.length) own.insertAdjacentHTML("beforeend", `<p class="gap">${esc(name)}: saknar del ${miss.join(", ")}</p>`);
+    for (const b of mineSorted) if (b.series && b.seriesNo >= 0) { const k = b.series.trim(); if (!ser.has(k)) ser.set(k, []); ser.get(k).push(b); }
+    if (ser.size) {
+      const box = document.createElement("div");
+      box.className = "series-gaps";
+      own.appendChild(box);
+      const draw = (name, owned, parts) => {
+        const nos = new Set(owned.map((b) => Math.floor(b.seriesNo)));
+        const max = Math.max(...nos);
+        let miss = parts.length
+          ? parts.filter((p) => Number.isInteger(p.no) && p.no >= 1 && !nos.has(p.no) && !owned.some((b) => sameTitle(b.title, p.title)))
+          : [];
+        if (!parts.length) for (let i = 1; i < max; i++) if (!nos.has(i)) miss.push({ no: i, title: "" });
+        let el = box.querySelector(`[data-series="${CSS.escape(name)}"]`);
+        if (!el) { el = document.createElement("div"); el.dataset.series = name; box.appendChild(el); }
+        if (!miss.length) { el.innerHTML = ""; return; }
+        const kind = owned[0].tags.includes("Sakprosa") ? "Sakprosa" : "Skönlitteratur";
+        el.innerHTML = `<h3>Saknas i ${esc(name)} (${miss.length})</h3>`;
+        for (const m of miss) {
+          const t = m.title || `${name}, del ${m.no}`;
+          const onWish = wishes.some((w) => sameAuthor(w.author, author) && w.title && (sameTitle(w.title, t) || (m.title && sameTitle(w.title, m.title))));
+          const r = document.createElement("div");
+          r.className = "own-row gap-row";
+          r.innerHTML = `<span class="dot">${m.no}</span><span class="own-t">${esc(t)}<small>del ${m.no}${m.title ? "" : " – titel okänd"}</small></span>` +
+            (onWish ? `<span class="gap-on">♥ På önskelistan</span>` : `<button class="btn-text small">+ Önskelista</button>`);
+          const btn = r.querySelector("button");
+          if (btn) btn.onclick = () => { if (addWish({ author, title: t, kind })) { toast(`”${short(t)}” tillagd på önskelistan`); btn.outerHTML = `<span class="gap-on">♥ På önskelistan</span>`; } };
+          el.appendChild(r);
+        }
+      };
+      for (const [name, owned] of ser) {
+        draw(name, owned, []);
+        getSeriesParts(name).then((parts) => { if (parts.length && box.isConnected) draw(name, owned, parts); }).catch(() => {});
+      }
     }
   }
   if (myWishes.length) {
@@ -2336,10 +2539,10 @@ function massEdit() {
     `<div class="field"><label>Nya taggar (t.ex. Deckare, -Oläst)</label><input class="in-newtags"></div>` +
     `<div class="f-head"><span>Ursprung</span></div><div class="sugg s-origin"></div>` +
     `<div class="field"><label>Språk</label><select class="in-lang"><option value="*">(oförändrat)</option><option value="">–</option>${LANGS.map((l) => `<option>${l}</option>`).join("")}</select></div>`;
-  const others = tagCounts().map((x) => x[0]).filter((t) => !META.includes(t)).sort((a, b) => (tagCount.get(b) || 0) - (tagCount.get(a) || 0) || collator.compare(a, b));
+  const others = tagCounts().map((x) => x[0]).filter((t) => !META.includes(t));
   triChips(body.querySelector(".s-meta"), META, tagState, tagCount);
   triChips(body.querySelector(".s-tags"), others, tagState, tagCount);
-  triChips(body.querySelector(".s-origin"), [...new Set([...ORIGINS, ...originCounts().map((x) => x[0])])], oState, oCount);
+  triChips(body.querySelector(".s-origin"), [...new Set([...ORIGINS, ...originCounts().map((x) => x[0])])].sort(collator.compare), oState, oCount);
   dialog({ title: "Redigera markerade", body, buttons: [{ label: "Avbryt" }, { label: "Granska", action: () => {
     const typed = splitTagOps(parseTags(body.querySelector(".in-newtags").value));
     const addT = [...[...tagState].filter(([, v]) => v === "add").map(([k]) => k), ...typed.add];
@@ -2379,7 +2582,7 @@ function commitWithUndo(changes, label) {
 function manageTags() {
   const body = document.createElement("div");
   body.className = "filters";
-  const tags = tagCounts().sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
+  const tags = tagCounts();
   body.innerHTML = `<p class="muted small">Tryck på en tagg för att byta namn på den, slå ihop den med en annan eller ta bort den från alla böcker.</p><div class="sugg"></div>`;
   const g = body.querySelector(".sugg");
   for (const [t, n] of tags) {
@@ -2430,12 +2633,12 @@ function editTag(tag) {
 }
 
 // ---------- Hämta ursprung för okända ----------
-const originCandidates = () => books.filter((b) => b.author.trim() && !isAnthology(b) && isMissing(b, "origin"));
+const originCandidates = () => books.filter((b) => b.author.trim() && !isAnthology(b) && (isMissing(b, "origin") || isMissing(b, "country")));
 let bgOriginRunning = false;
 async function fetchAllOrigins() {
   if (bgOriginRunning) { toast("Hämtning pågår redan"); return; }
   const cand = originCandidates();
-  if (!cand.length) { toast("Alla böcker har redan ursprung"); return; }
+  if (!cand.length) { toast("Alla böcker har redan ursprung och land"); return; }
   const groups = new Map();
   for (const b of cand) { const k = groupKey(b); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
   bgOriginRunning = true;
@@ -2445,7 +2648,7 @@ async function fetchAllOrigins() {
   pill.className = "bgjob";
   pill.innerHTML = `<div class="spinner"></div><span></span><button aria-label="Avbryt">✕</button>`;
   const label = pill.querySelector("span");
-  const upd = () => { label.textContent = `Hämtar ursprung ${done}/${groups.size} författare (hittade ${results.length})`; };
+  const upd = () => { label.textContent = `Hämtar ursprung och land ${done}/${groups.size} författare (hittade ${results.length})`; };
   pill.querySelector("button").onclick = () => { cancelled = true; };
   upd();
   $("count").after(pill);
@@ -2453,41 +2656,55 @@ async function fetchAllOrigins() {
     if (cancelled) break;
     const author = gb[0].author.trim();
     const own = books.find((x) => !isMissing(x, "origin") && sameAuthor(x.author, author));
-    let origin = own ? own.origin.filter((o) => o !== "Övrigt/Okänd") : [], source = "samma författare i biblioteket";
-    if (!origin.length) {
+    let origin = own ? own.origin.filter((o) => o !== "Övrigt/Okänd") : [], country = authorCountry(author), source = "samma författare i biblioteket";
+    if (!origin.length || !country.length) {
+      const none = { origin: [], country: [] };
+      const p = await Promise.race([getAuthorPlace(authorNames(naturalName(author))[0]).catch(() => none), new Promise((r) => setTimeout(() => r(none), 15000))]);
+      if (!origin.length) origin = p.origin;
+      if (!country.length) country = p.country;
       source = "Wikidata";
-      origin = await Promise.race([getOrigin(authorNames(naturalName(author))[0]).catch(() => []), new Promise((r) => setTimeout(() => r([]), 15000))]);
       await new Promise((r) => setTimeout(r, 1200)); // skona Wikidata
     }
-    if (origin.length) results.push({ author, origin, books: gb, source });
+    // Bara det som faktiskt saknas föreslås.
+    const needO = gb.some((b) => isMissing(b, "origin")), needC = gb.some((b) => isMissing(b, "country"));
+    if (!needO) origin = [];
+    if (!needC) country = [];
+    if (origin.length || country.length) results.push({ author, origin, country, books: gb, source });
     done++; upd();
   }
   pill.remove();
   bgOriginRunning = false;
-  if (!results.length) { toast(cancelled ? "Avbröt. Hittade inget ursprung." : `Hittade inget ursprung för ${groups.size} författare`); return; }
+  if (!results.length) { toast(cancelled ? "Avbröt. Hittade inget." : `Hittade inget för ${groups.size} författare`); return; }
   reviewOrigins(results, groups.size, cancelled);
 }
 function reviewOrigins(results, total, cancelled) {
   const body = document.createElement("div");
   const chosen = new Set(results.map((_, i) => i));
-  body.innerHTML = `<p class="muted small">Hittade ursprung för ${results.length} av ${total} författare${cancelled ? " (avbrutet)" : ""}. Kontrollera förslagen – Wikidata kan ha fel, t.ex. för författare som bytt land. Avmarkera de som inte stämmer.</p>`;
+  body.innerHTML = `<p class="muted small">Hittade uppgifter för ${results.length} av ${total} författare${cancelled ? " (avbrutet)" : ""}. Kontrollera förslagen – Wikidata kan ha fel, t.ex. för författare som bytt land. Avmarkera de som inte stämmer.</p>`;
   results.forEach((r, i) => {
     const row = document.createElement("button");
     row.className = "review-row on";
     const draw = () => {
       const on = chosen.has(i);
       row.classList.toggle("on", on);
-      row.innerHTML = `${on ? ICON_BOX_ON : ICON_BOX}<span><b>${esc(displayAuthor(r.author))}</b> → ${esc(r.origin.join(", "))}<small>${plural(r.books.length)} · ${esc(r.source)}</small></span>`;
+      row.innerHTML = `${on ? ICON_BOX_ON : ICON_BOX}<span><b>${esc(displayAuthor(r.author))}</b> → ${esc([r.origin.join(", "), r.country.map(countryName).join(", ")].filter(Boolean).join(" · "))}<small>${plural(r.books.length)} · ${esc(r.source)}</small></span>`;
     };
     row.onclick = () => { chosen.has(i) ? chosen.delete(i) : chosen.add(i); draw(); };
     draw();
     body.appendChild(row);
   });
-  dialog({ title: "Föreslagna ursprung", body, buttons: [{ label: "Avbryt" }, { label: "Spara valda", action: () => {
+  dialog({ title: "Föreslagna ursprung och länder", body, buttons: [{ label: "Avbryt" }, { label: "Spara valda", action: () => {
     const changes = [];
-    for (const i of chosen) for (const b of results[i].books) { const cur = bookById(b.id); if (cur && isMissing(cur, "origin")) changes.push(bookChange(b.id, { origin: results[i].origin })); }
-    if (!changes.filter(Boolean).length) { toast("Inget att spara"); return; }
-    commitWithUndo(changes, `Ursprung ifyllt för ${plural(changes.filter(Boolean).length)}`);
+    for (const i of chosen) for (const b of results[i].books) {
+      const cur = bookById(b.id); if (!cur) continue;
+      const f = {};
+      if (results[i].origin.length && isMissing(cur, "origin")) f.origin = results[i].origin;
+      if (results[i].country.length && isMissing(cur, "country")) f.country = results[i].country;
+      if (Object.keys(f).length) changes.push(bookChange(b.id, f));
+    }
+    const ok = changes.filter(Boolean);
+    if (!ok.length) { toast("Inget att spara"); return; }
+    commitWithUndo(ok, `Ursprung och land ifyllt för ${plural(ok.length)}`);
   } }] });
 }
 
@@ -2567,16 +2784,18 @@ async function showLog() {
 
 // ---------- Statistik ----------
 function renderStats() {
+  // Statistiken följer filtren (kategori, läst-status, språk, ursprung, taggar), men inte sökrutan.
+  const all = books.filter((b) => matches(b, ""));
   const list = $("list");
   list.innerHTML = "";
   const box = document.createElement("div");
   box.className = "stats";
-  const n = books.length, pages = books.reduce((s, b) => s + (b.pages || 0), 0);
-  const read = books.filter((b) => b.read).length;
+  const n = all.length, pages = all.reduce((s, b) => s + (b.pages || 0), 0);
+  const read = all.filter((b) => b.read).length;
   const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
   const fmt = (x) => x.toLocaleString("sv-SE");
   const card = (v, l) => `<div class="card"><div class="v">${v}</div><div class="l">${l}</div></div>`;
-  let html = `<div class="cards">${card(fmt(n), "böcker")}${card(fmt(pages), "sidor")}${card(pct(read, n) + " %", "lästa av någon")}${card(fmt(wishes.length), "på önskelistan")}</div>`;
+  let html = (n !== books.length ? `<p class="stats-scope">Baserat på ${plural(n)} av ${books.length} (filtrerat)</p>` : "") + `<div class="cards">${card(fmt(n), "böcker")}${card(fmt(pages), "sidor")}${card(pct(read, n) + " %", "lästa av någon")}${card(fmt(wishes.length), "på önskelistan")}</div>`;
   const bars = (title, entries, total) => {
     if (!entries.length) return "";
     const max = Math.max(...entries.map((e) => e[1]), 1);
@@ -2585,28 +2804,118 @@ function renderStats() {
   };
   // Läsare
   html += `<h3>Läst per person</h3>` + READERS.map((r) => {
-    const rb = books.filter((b) => (b.readBy || []).includes(r));
+    const rb = all.filter((b) => (b.readBy || []).includes(r));
     const p = rb.reduce((s, b) => s + (b.pages || 0), 0);
     return `<div class="bar-row"><div class="bl">${esc(r)}</div><div class="bt"><div class="bf" style="width:${Math.max(2, pct(rb.length, n))}%"></div></div><div class="bv">${pct(rb.length, n)} % <small>${fmt(rb.length)} böcker · ${fmt(p)} s.</small></div></div>`;
   }).join("") + (() => {
-    const both = books.filter((b) => READERS.every((r) => (b.readBy || []).includes(r))).length;
+    const both = all.filter((b) => READERS.every((r) => (b.readBy || []).includes(r))).length;
     return `<p class="muted small">Båda har läst ${plural(both)}.</p>`;
   })();
-  const count = (fn) => { const m = new Map(); for (const b of books) for (const k of fn(b)) m.set(k, (m.get(k) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0])); };
-  html += bars("Kategori", META.map((m) => [m, books.filter((b) => b.tags.includes(m)).length]).filter((e) => e[1]), n);
+  const count = (fn) => { const m = new Map(); for (const b of all) for (const k of fn(b)) m.set(k, (m.get(k) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0])); };
+  html += `<h3>Länder</h3><div class="world-host"></div>`;
+  const lands = count((b) => b.country.map(countryName));
+  const noLand = all.filter((b) => !b.country.length).length;
+  html += bars("Flest böcker från", lands.slice(0, 10), n) + (noLand ? `<p class="muted small">${plural(noLand)} saknar land.</p>` : "");
+  html += bars("Kategori", META.map((m) => [m, all.filter((b) => b.tags.includes(m)).length]).filter((e) => e[1]), n);
   html += bars("Ursprung", count((b) => (b.origin.length ? b.origin : ["Okänt"])), n);
   html += bars("Språk", count((b) => [b.language || "Okänt"]), n);
   const era = (y) => !y ? "Okänt år" : y < 0 ? "Före vår tideräkning" : y < 1800 ? "Före 1800" : y < 1900 ? "1800-talet" : y < 1950 ? "1900–1949" : y < 2000 ? "1950–1999" : y < 2010 ? "2000–2009" : y < 2020 ? "2010–2019" : "2020-talet";
   const ERAS = ["Före vår tideräkning", "Före 1800", "1800-talet", "1900–1949", "1950–1999", "2000–2009", "2010–2019", "2020-talet", "Okänt år"];
-  const em = new Map(); books.forEach((b) => em.set(era(b.year), (em.get(era(b.year)) || 0) + 1));
+  const em = new Map(); all.forEach((b) => em.set(era(b.year), (em.get(era(b.year)) || 0) + 1));
   html += bars("Utgivet", ERAS.filter((e) => em.has(e)).map((e) => [e, em.get(e)]), n);
   const topA = count((b) => (isAnthology(b) ? [] : [displayAuthor(b.author)])).slice(0, 10);
   html += bars("Flest böcker av", topA, 0);
-  const loans = books.filter((b) => b.loanTo).length, series = new Set(books.filter((b) => b.series).map(seriesKey)).size;
-  html += `<h3>Övrigt</h3><p class="muted">${plural(loans)} utlånade · ${series} bokserier · ${fmt(Math.round(pages / Math.max(1, books.filter((b) => b.pages).length)))} sidor i snitt</p>`;
-  box.innerHTML = n ? html : `<div class="empty">Inga böcker ännu.</div>`;
+  const loans = all.filter((b) => b.loanTo).length, series = new Set(all.filter((b) => b.series).map(seriesKey)).size;
+  html += `<h3>Övrigt</h3><p class="muted">${plural(loans)} utlånade · ${series} bokserier · ${fmt(Math.round(pages / Math.max(1, all.filter((b) => b.pages).length)))} sidor i snitt</p>`;
+  box.innerHTML = n ? html : `<div class="empty">${books.length ? "Inga böcker matchar filtren." : "Inga böcker ännu."}</div>`;
   list.appendChild(box);
+  const host = box.querySelector(".world-host");
+  if (host) drawWorldMap(host, all);
   $("selBar").hidden = true;
+}
+
+// ---------- Världskarta (Statistik) ----------
+// Länderna färgas efter antal böcker. Zooma med två fingrar, mushjul eller +/−, dra för att flytta.
+// Tryck på ett land för att se antalet och visa böckerna.
+let worldPromise = null, mapView = null, mapPick = null;
+const loadWorld = () => worldPromise || (worldPromise = fetch("world.json").then((r) => { if (!r.ok) throw new Error("karta"); return r.json(); })
+  .catch((e) => { worldPromise = null; throw e; }));
+function drawWorldMap(host, all) {
+  const counts = new Map();
+  for (const b of all) for (const c of b.country) counts.set(c, (counts.get(c) || 0) + 1);
+  host.innerHTML = `<div class="map-wrap"><div class="map-msg">Laddar karta …</div></div><div class="map-info"></div>`;
+  const wrap = host.querySelector(".map-wrap"), info = host.querySelector(".map-info");
+  loadWorld().then((w) => {
+    if (!host.isConnected) return;
+    const W = w.w, H = w.h, max = Math.max(1, ...counts.values());
+    const shade = (n) => Math.round(22 + 78 * Math.log(n + 1) / Math.log(max + 1));
+    wrap.innerHTML = `<svg class="world" viewBox="0 0 ${W} ${H}" style="aspect-ratio:${W}/${H}" role="img" aria-label="Världskarta över böckernas länder">` +
+      w.c.map(([c, d]) => `<path data-c="${c}" d="${d}"${counts.has(c) ? ` class="has" style="fill:color-mix(in srgb, var(--primary) ${shade(counts.get(c))}%, var(--surface))"` : ""}/>`).join("") +
+      `</svg><div class="map-zoom"><button data-z="in" aria-label="Zooma in">+</button><button data-z="out" aria-label="Zooma ut">−</button><button data-z="reset" aria-label="Visa hela världen">⤢</button></div>` +
+      `<div class="map-legend"><span>Färre</span>${[1, 0.6, 0.3, 0].map((t) => `<i style="background:color-mix(in srgb, var(--primary) ${Math.round(22 + 78 * (1 - t))}%, var(--surface))"></i>`).join("")}<span>Fler</span></div>`;
+    const svg = wrap.querySelector("svg");
+    const full = { x: 0, y: 0, w: W, h: H };
+    if (!mapView || mapView.W !== W) mapView = { ...full, W };
+    const v = mapView;
+    const apply = () => {
+      v.w = Math.min(W, Math.max(W / 24, v.w)); v.h = v.w * H / W;
+      v.x = Math.min(W - v.w, Math.max(0, v.x)); v.y = Math.min(H - v.h, Math.max(0, v.y));
+      svg.setAttribute("viewBox", `${v.x.toFixed(1)} ${v.y.toFixed(1)} ${v.w.toFixed(1)} ${v.h.toFixed(1)}`);
+      svg.classList.toggle("zoomed", v.w < W - 1);
+    };
+    const toSvg = (cx, cy) => { const r = svg.getBoundingClientRect(); return { x: v.x + ((cx - r.left) / r.width) * v.w, y: v.y + ((cy - r.top) / r.height) * v.h }; };
+    const zoomAt = (p, f) => { const nw = Math.min(W, Math.max(W / 24, v.w / f)), k = nw / v.w; v.x = p.x - (p.x - v.x) * k; v.y = p.y - (p.y - v.y) * k; v.w = nw; apply(); };
+    const panPx = (dx, dy) => { const r = svg.getBoundingClientRect(); v.x -= (dx / r.width) * v.w; v.y -= (dy / r.height) * v.h; apply(); };
+    const showInfo = () => {
+      svg.querySelectorAll("path.sel").forEach((p) => p.classList.remove("sel"));
+      if (!mapPick) { info.innerHTML = `${counts.size} ${counts.size === 1 ? "land" : "länder"} · tryck på ett land, zooma med två fingrar eller +/−`; return; }
+      svg.querySelectorAll(`path[data-c="${mapPick}"]`).forEach((p) => { p.classList.add("sel"); svg.appendChild(p); });
+      const k = counts.get(mapPick) || 0;
+      info.innerHTML = `<b>${esc(countryName(mapPick))}</b>: ${k ? plural(k) : "inga böcker"}` + (k ? ` <button class="btn-text small show-land">Visa böckerna</button>` : "");
+      const sb = info.querySelector(".show-land");
+      if (sb) sb.onclick = () => { selectedCountries.clear(); excludedCountries.clear(); selectedCountries.add(mapPick); setMode("library"); };
+    };
+    apply(); showInfo();
+    wrap.querySelector(".map-zoom").onclick = (e) => {
+      const z = e.target.closest("button")?.dataset.z;
+      if (z === "reset") { Object.assign(v, full); apply(); return; }
+      if (z) zoomAt({ x: v.x + v.w / 2, y: v.y + v.h / 2 }, z === "in" ? 1.6 : 1 / 1.6);
+    };
+    svg.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(toSvg(e.clientX, e.clientY), e.deltaY < 0 ? 1.25 : 0.8); }, { passive: false });
+    svg.addEventListener("dblclick", (e) => { e.preventDefault(); zoomAt(toSvg(e.clientX, e.clientY), 2); });
+    const pts = new Map();
+    let moved = 0, downC = null;
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    svg.addEventListener("pointerdown", (e) => {
+      try { svg.setPointerCapture(e.pointerId); } catch (err) {}
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 1) { moved = 0; downC = e.target.closest("path")?.dataset.c || null; } else moved = 99;
+    });
+    svg.addEventListener("pointermove", (e) => {
+      const prev = pts.get(e.pointerId);
+      if (!prev) return;
+      const cur = { x: e.clientX, y: e.clientY };
+      if (pts.size === 1) {
+        moved += Math.abs(cur.x - prev.x) + Math.abs(cur.y - prev.y);
+        pts.set(e.pointerId, cur);
+        if (moved > 6) panPx(cur.x - prev.x, cur.y - prev.y);
+      } else if (pts.size === 2) {
+        const [a0, b0] = [...pts.values()];
+        pts.set(e.pointerId, cur);
+        const [a1, b1] = [...pts.values()];
+        const m0 = mid(a0, b0), m1 = mid(a1, b1), d0 = dist(a0, b0);
+        if (d0 > 0) zoomAt(toSvg(m1.x, m1.y), dist(a1, b1) / d0);
+        panPx(m1.x - m0.x, m1.y - m0.y);
+      }
+    });
+    const up = (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.delete(e.pointerId);
+      if (!pts.size && moved <= 6 && e.type === "pointerup") { mapPick = downC && mapPick !== downC ? downC : null; showInfo(); }
+    };
+    svg.addEventListener("pointerup", up);
+    svg.addEventListener("pointercancel", up);
+  }).catch(() => { if (host.isConnected) wrap.innerHTML = `<div class="map-msg">Kartan kunde inte laddas. Den behöver internet första gången.</div>`; });
 }
 
 // ---------- Påminnelse om säkerhetskopia ----------
