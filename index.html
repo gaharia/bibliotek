@@ -177,7 +177,10 @@
   .list-choice.danger { color: #C8553D; }
   :root[data-theme="dark"] .list-choice.danger { color: #FF8A73; }
   .date-field { position: relative; }
-  .date-field input { padding-right: 30px; }
+  .date-field input { padding-right: 30px; cursor: pointer; }
+  .date-field input::-webkit-calendar-picker-indicator { display: none; -webkit-appearance: none; }
+  .date-field input::-webkit-inner-spin-button, .date-field input::-webkit-clear-button { display: none; }
+  .date-field:not(.has-date) .clear-date { display: none; }
   .date-field .clear-date { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; border: 0; background: none; color: var(--on-variant); font-size: 14px; cursor: pointer; border-radius: 50%; }
   .date-field .clear-date:hover { background: var(--surface-2); }
   /* Serie-fältet har förslag (datalist); dölj Chromes nedåtpil – förslagen visas ändå när man skriver. */
@@ -285,6 +288,21 @@
   .map-legend i { width: 14px; height: 8px; border-radius: 2px; display: inline-block; }
   .map-info { font-size: 13px; color: var(--on-variant); margin: 6px 0 0; min-height: 24px; }
   .map-info b { color: var(--on-surface); }
+  .land-pop .land-author { display: flex; justify-content: space-between; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-weight: 600; color: var(--primary); padding: 10px 0 4px; cursor: pointer; }
+  .land-pop .land-author small { color: var(--on-variant); font-weight: 400; }
+  .land-pop .land-book { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--divider); background: none; font: inherit; font-size: 14px; color: var(--on-surface); padding: 6px 0 6px 12px; cursor: pointer; }
+  .land-pop .land-book span { flex: 1; }
+  .land-pop .land-book small { color: var(--on-variant); font-size: 12px; }
+  .land-pop .land-book .lb-read { color: var(--green); }
+  .land-pop h3 { font-size: 13px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--primary); margin: 16px 0 6px; }
+  .land-pop .land-tip { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--divider); padding: 4px 0; }
+  .land-pop .lt-name { flex: 1; text-align: left; border: 0; background: none; font: inherit; color: var(--on-surface); padding: 4px 0; cursor: pointer; }
+  .land-pop .lt-name small { color: var(--on-variant); font-size: 12px; }
+  .land-pop .lt-work { display: block; }
+  .land-pop .gap-on { font-size: 12px; color: var(--on-variant); white-space: nowrap; }
+  .land-pop > .btn-text { margin-top: 10px; }
+  .land-pop .progress.small { padding: 12px 0; gap: 12px; }
+  .land-pop .progress.small .spinner { width: 24px; height: 24px; border-width: 3px; }
   .country-field input { width: 100%; box-sizing: border-box; height: 40px; border: 1px solid var(--outline); border-radius: 4px; padding: 0 10px; font: inherit; font-size: 16px; background: transparent; margin: 4px 0 8px; }
   .country-field .c-box { min-height: 32px; align-items: center; }
   .stats h3 { font-size: 13px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--primary); margin: 20px 0 8px; }

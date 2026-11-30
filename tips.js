@@ -408,6 +408,29 @@ async function originOf(author) {
   return [...out];
 }
 
+// ---------- Kända författare från ett land (tips i kartvyn) ----------
+// Wikidata: personer med medborgarskap i landet och yrke romanförfattare/poet/dramatiker/essäist/barnboks- eller sf-författare,
+// sorterade efter hur många Wikipedia-språk som har en artikel om dem. Cachas 30 dagar.
+export async function getCountryAuthors(iso, { refresh = false } = {}) {
+  if (!/^[A-Z]{2}$/.test(iso)) return [];
+  if (!refresh) { const c = cached("land", iso); if (c) return c; }
+  const q = `SELECT ?p ?pLabel ?links (SAMPLE(?by) AS ?born) (SAMPLE(?wsv) AS ?w1) (SAMPLE(?wen) AS ?w2) WHERE {
+  ?c wdt:P297 "${iso}" . ?p wdt:P27 ?c ; wikibase:sitelinks ?links .
+  VALUES ?occ { wd:Q6625963 wd:Q49757 wd:Q214917 wd:Q11774202 wd:Q4853732 wd:Q18844224 } ?p wdt:P106 ?occ .
+  FILTER(?links >= 5)
+  OPTIONAL { ?p wdt:P569 ?b . BIND(YEAR(?b) AS ?by) }
+  OPTIONAL { ?p wdt:P800 ?w . OPTIONAL { ?w rdfs:label ?wsv FILTER(LANG(?wsv) = "sv") } OPTIONAL { ?w rdfs:label ?wen FILTER(LANG(?wen) = "en") } }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en,mul". ?p rdfs:label ?pLabel . }
+} GROUP BY ?p ?pLabel ?links ORDER BY DESC(?links) LIMIT 15`;
+  const j = await getJson(WDQS + encodeURIComponent(q), 25000);
+  const data = (j.results?.bindings || []).map((r) => ({
+    name: r.pLabel?.value || "", born: r.born ? parseInt(r.born.value, 10) : null,
+    work: r.w1?.value || r.w2?.value || "", id: (r.p?.value || "").split("/").pop()
+  })).filter((x) => x.name && !/^Q\d+$/.test(x.name));
+  store("land", iso, data);
+  return data;
+}
+
 // ---------- Delar i en bokserie ----------
 // Hittar serien på Wikidata och dess delar (P179 "del av serien" med ordningsnummer P1545).
 // Returnerar [{ no, title }] sorterat på nummer, eller [] om serien inte hittas.

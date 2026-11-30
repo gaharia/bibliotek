@@ -9,7 +9,7 @@ import {
   getDocs, query as fsQuery, orderBy, limit, where
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { getWorks, getSimilar, getOrigin, getAuthorPlace, getSeriesParts, sameTitle, normName } from "./tips.js";
+import { getWorks, getSimilar, getOrigin, getAuthorPlace, getCountryAuthors, getSeriesParts, sameTitle, normName } from "./tips.js";
 
 // ---------- Ikoner ----------
 const ICON_READ = '<svg viewBox="0 0 24 24"><path d="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM10,17l-5,-5 1.41,-1.41L10,14.17l7.59,-7.59L19,8l-9,9z"/></svg>';
@@ -1179,13 +1179,21 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   inLoanD.value = book && book.loanDate ? toIso(book.loanDate) : "";
   // Dagens datum fylls i när man börjar skriva ett namn i ett tomt fält. Krysset tar bort datumet (utlånad, datum okänt).
   let hadLoan = !!inLoan.value.trim();
+  // Krysset visas bara när det finns ett datum. Webbläsarens egen kalenderpil är dold; ett tryck i fältet öppnar kalendern.
+  const dateField = loanRow.querySelector(".date-field");
+  const syncDate = () => dateField.classList.toggle("has-date", !!inLoanD.value);
   inLoan.addEventListener("input", () => {
     const has = !!inLoan.value.trim();
     if (has && !hadLoan && !inLoanD.value) inLoanD.value = toIso(Date.now());
     if (!has) inLoanD.value = "";
     hadLoan = has;
+    syncDate();
   });
-  loanRow.querySelector(".clear-date").onclick = () => { inLoanD.value = ""; };
+  inLoanD.addEventListener("input", syncDate);
+  inLoanD.addEventListener("change", syncDate);
+  inLoanD.addEventListener("click", () => { try { inLoanD.showPicker(); } catch (e) {} });
+  loanRow.querySelector(".clear-date").onclick = () => { inLoanD.value = ""; syncDate(); };
+  syncDate();
   const fNote = document.createElement("div");
   fNote.className = "field";
   fNote.innerHTML = `<label>Anteckning</label><textarea rows="3" maxlength="3000"></textarea>`;
@@ -2871,9 +2879,8 @@ function drawWorldMap(host, all) {
       if (!mapPick) { info.innerHTML = `${counts.size} ${counts.size === 1 ? "land" : "länder"} · tryck på ett land, zooma med två fingrar eller +/−`; return; }
       svg.querySelectorAll(`path[data-c="${mapPick}"]`).forEach((p) => { p.classList.add("sel"); svg.appendChild(p); });
       const k = counts.get(mapPick) || 0;
-      info.innerHTML = `<b>${esc(countryName(mapPick))}</b>: ${k ? plural(k) : "inga böcker"}` + (k ? ` <button class="btn-text small show-land">Visa böckerna</button>` : "");
-      const sb = info.querySelector(".show-land");
-      if (sb) sb.onclick = () => { selectedCountries.clear(); excludedCountries.clear(); selectedCountries.add(mapPick); setMode("library"); };
+      info.innerHTML = `<b>${esc(countryName(mapPick))}</b>: ${k ? plural(k) : "inga böcker"} <button class="btn-text small show-land">${k ? "Visa böckerna" : "Visa tips"}</button>`;
+      info.querySelector(".show-land").onclick = () => countryPopup(mapPick, all);
     };
     apply(); showInfo();
     wrap.querySelector(".map-zoom").onclick = (e) => {
@@ -2911,11 +2918,72 @@ function drawWorldMap(host, all) {
     const up = (e) => {
       if (!pts.has(e.pointerId)) return;
       pts.delete(e.pointerId);
-      if (!pts.size && moved <= 6 && e.type === "pointerup") { mapPick = downC && mapPick !== downC ? downC : null; showInfo(); }
+      if (!pts.size && moved <= 6 && e.type === "pointerup") {
+        mapPick = downC || null; showInfo();
+        if (mapPick) countryPopup(mapPick, all);
+      }
     };
     svg.addEventListener("pointerup", up);
     svg.addEventListener("pointercancel", up);
   }).catch(() => { if (host.isConnected) wrap.innerHTML = `<div class="map-msg">Kartan kunde inte laddas. Den behöver internet första gången.</div>`; });
+}
+
+// Popup för ett land på kartan: författarna och deras böcker, eller tips om vi inte har något därifrån.
+function countryPopup(code, all) {
+  const name = countryName(code);
+  const list = all.filter((b) => b.country.includes(code));
+  const body = document.createElement("div");
+  body.className = "land-pop";
+  let dlg;
+  const tipsBox = document.createElement("div");
+  const loadTips = async () => {
+    tipsBox.innerHTML = `<h3>Kända författare från ${esc(name)}</h3><div class="progress small"><div class="spinner"></div><span>Hämtar tips från Wikidata …</span></div>`;
+    let res = [];
+    try { res = await getCountryAuthors(code); } catch (e) { tipsBox.innerHTML = `<p class="muted small">Kunde inte hämta tips just nu. Försök igen senare.</p>`; return; }
+    tipsBox.innerHTML = `<h3>Kända författare från ${esc(name)}</h3>`;
+    if (!res.length) { tipsBox.insertAdjacentHTML("beforeend", `<p class="muted small">Hittade inga författare från ${esc(name)} på Wikidata.</p>`); return; }
+    for (const t of res) {
+      const have = books.some((b) => sameAuthor(b.author, t.name)), onWish = !!authorWish(t.name);
+      const row = document.createElement("div");
+      row.className = "land-tip";
+      row.innerHTML = `<button class="lt-name"><b>${esc(t.name)}</b>${t.born ? ` <small>f. ${t.born}</small>` : ""}${t.work ? `<small class="lt-work">${esc(t.work)}</small>` : ""}</button>` +
+        (have ? `<span class="gap-on">I biblioteket</span>` : onWish ? `<span class="gap-on">♥ På önskelistan</span>` : `<button class="btn-text small lt-wish">+ Önskelista</button>`);
+      row.querySelector(".lt-name").onclick = () => showTips(t.name);
+      const wb = row.querySelector(".lt-wish");
+      if (wb) wb.onclick = () => { if (addWish({ author: t.name, title: "", kind: "Skönlitteratur" })) { toast(`${t.name} tillagd på önskelistan`); wb.outerHTML = `<span class="gap-on">♥ På önskelistan</span>`; } };
+      tipsBox.appendChild(row);
+    }
+  };
+  if (list.length) {
+    const groups = new Map();
+    for (const b of sortByAuthor(list)) { const k = groupKey(b); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
+    body.insertAdjacentHTML("beforeend", `<p class="muted small">${plural(list.length)} av ${groups.size} författare</p>`);
+    for (const gb of groups.values()) {
+      const a = document.createElement("button");
+      a.className = "land-author";
+      a.innerHTML = `${esc(displayAuthor(gb[0].author) || "Okänd författare")} <small>${gb.length}</small>`;
+      a.onclick = () => showTips(gb[0].author.trim());
+      body.appendChild(a);
+      for (const b of gb) {
+        const r = document.createElement("button");
+        r.className = "land-book";
+        const st = b.read ? "Läst" : "";
+        r.innerHTML = `<span>${esc(b.title || "(utan titel)")}</span>${b.year ? `<small>${b.year}</small>` : ""}${st ? `<small class="lb-read">${st}</small>` : ""}`;
+        r.onclick = () => { dlg.close(); editBook(b); };
+        body.appendChild(r);
+      }
+    }
+    const more = document.createElement("button");
+    more.className = "btn-text small";
+    more.textContent = `Fler tips från ${name}`;
+    more.onclick = () => { more.remove(); loadTips(); };
+    body.append(more, tipsBox);
+  } else {
+    body.insertAdjacentHTML("beforeend", `<p class="muted small">Ni har inga böcker från ${esc(name)} ännu. Här är några kända författare därifrån.</p>`);
+    body.appendChild(tipsBox);
+    loadTips();
+  }
+  dlg = dialog({ title: name, body, buttons: list.length ? [{ label: "Visa i listan", action: () => { selectedCountries.clear(); excludedCountries.clear(); selectedCountries.add(code); setMode("library"); } }, { label: "Stäng" }] : [{ label: "Stäng" }] });
 }
 
 // ---------- Påminnelse om säkerhetskopia ----------
