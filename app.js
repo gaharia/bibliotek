@@ -468,6 +468,25 @@ function ensureCountryList() {
   dl.innerHTML = [...ISO2, "XK"].map((c) => countryName(c)).filter((n) => n.length > 2).sort(collator.compare).map((n) => `<option value="${esc(n)}">`).join("");
   document.body.appendChild(dl);
 }
+// Noveller i en novellsamling (taggarna Antologi + Noveller, titel "… (i Samlingen)" eller samma titel som samlingen)
+// räknas som EN bok per land och samling på kartan och i landsstatistiken. Romansamlingar (t.ex. Brontë) saknar
+// taggen Noveller och räknas som vanligt.
+const storyCollection = (b) => {
+  if (!b.tags.includes("Antologi") || !b.tags.includes("Noveller")) return "";
+  const m = b.title.match(/\(i ([^)]+)\)\s*$/);
+  return normName(m ? m[1] : b.title);
+};
+function countryUnits(list) {
+  const seen = new Set(), m = new Map();
+  for (const b of list) {
+    const col = storyCollection(b);
+    for (const c of b.country) {
+      if (col) { const k = c + "|" + col; if (seen.has(k)) continue; seen.add(k); }
+      m.set(c, (m.get(c) || 0) + 1);
+    }
+  }
+  return m;
+}
 function countryCounts() {
   const m = new Map();
   for (const b of books) for (const c of b.country) m.set(c, (m.get(c) || 0) + 1);
@@ -2830,7 +2849,7 @@ function renderStats() {
   })();
   const count = (fn) => { const m = new Map(); for (const b of all) for (const k of fn(b)) m.set(k, (m.get(k) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0])); };
   html += `<h3>Länder</h3><div class="world-host"></div>`;
-  const lands = count((b) => b.country.map(countryName));
+  const lands = [...countryUnits(all).entries()].map(([c, k]) => [countryName(c), k]).sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
   const noLand = all.filter((b) => !b.country.length).length;
   html += bars("Flest böcker från", lands.slice(0, 10), n) + (noLand ? `<p class="muted small">${plural(noLand)} saknar land.</p>` : "");
   html += bars("Kategori", META.map((m) => [m, all.filter((b) => b.tags.includes(m)).length]).filter((e) => e[1]), n);
@@ -2859,7 +2878,7 @@ const loadWorld = () => worldPromise || (worldPromise = fetch("world.json").then
   .catch((e) => { worldPromise = null; throw e; }));
 function drawWorldMap(host, all) {
   const counts = new Map();
-  for (const b of all) for (const c of b.country) counts.set(c, (counts.get(c) || 0) + 1);
+  for (const [c, k] of countryUnits(all)) counts.set(c, k);
   host.innerHTML = `<div class="map-wrap"><div class="map-msg">Laddar karta …</div></div><div class="map-info"></div>`;
   const wrap = host.querySelector(".map-wrap"), info = host.querySelector(".map-info");
   loadWorld().then((w) => {
