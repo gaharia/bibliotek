@@ -619,20 +619,29 @@ function clearFilters() {
 }
 // Filterpanel: Språk, Ursprung (något av) och Taggar (alla valda).
 // Tryck en gång = visa bara dessa, två gånger = filtrera bort dem, tre gånger = av.
+// Rubrikerna i filterpanelen fälls ut/in; Land och Övrigt är stängda från början. Valet gäller tills appen laddas om.
+const filterOpen = { "Språk": true, "Ursprung": true, "Taggar": true, "Land": false, "Övrigt": false };
 function openFilters() {
   const body = document.createElement("div");
   body.className = "filters";
   const draw = () => {
     body.innerHTML = "";
-    const head = (title, hint) => {
-      const h = document.createElement("div");
-      h.className = "f-head";
-      h.innerHTML = `<span>${esc(title)}</span><small>${esc(hint)}</small>`;
+    // Returnerar om sektionen är utfälld. En stängd sektion visar hur många val som är aktiva.
+    const head = (title, hint, active = 0) => {
+      const open = filterOpen[title] !== false;
+      const h = document.createElement("button");
+      h.type = "button";
+      h.className = "f-head" + (open ? " open" : "");
+      h.setAttribute("aria-expanded", open);
+      h.innerHTML = `<svg class="chev" viewBox="0 0 24 24"><path d="M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z"/></svg><span>${esc(title)}</span>` +
+        (active ? `<b class="f-act">${active}</b>` : "") + (open && hint ? `<small>${esc(hint)}</small>` : "");
+      h.onclick = () => { filterOpen[title] = !open; draw(); };
       body.appendChild(h);
+      return open;
     };
     const refresh = () => { draw(); renderChips(); renderList(); };
     // Språk: ett val åt gången
-    head("Språk", "");
+    const lgOpen = head("Språk", "", langFilter !== "all" ? 1 : 0);
     const lg = document.createElement("div");
     lg.className = "sugg";
     const lc = new Map();
@@ -644,9 +653,9 @@ function openFilters() {
       c.onclick = () => { langFilter = v; refresh(); };
       lg.appendChild(c);
     }
-    body.appendChild(lg);
+    if (lgOpen) body.appendChild(lg);
     const section = (title, hint, entries, inc, exc, label = (v) => v) => {
-      head(title, hint);
+      if (!head(title, hint, inc.size + exc.size)) return;
       const g = document.createElement("div");
       g.className = "sugg";
       for (const [v, n] of entries) {
@@ -666,18 +675,18 @@ function openFilters() {
       body.appendChild(g);
     };
     section("Ursprung", "1 tryck: visa · 2: dölj · 3: av", originCounts(), selectedOrigins, excludedOrigins);
-    section("Land", "1 tryck: visa · 2: dölj · 3: av", countryCounts(), selectedCountries, excludedCountries, countryName);
     const tags = tagCounts().filter(([t]) => !META.includes(t));
     section("Taggar", "1 tryck: visa (alla valda) · 2: dölj · 3: av", tags, selectedTags, excludedTags);
+    section("Land", "1 tryck: visa · 2: dölj · 3: av", countryCounts(), selectedCountries, excludedCountries, countryName);
     // Övrigt: utlånade och böcker som saknar uppgifter (någon av de valda).
-    head("Övrigt", "");
+    const oOpen = head("Övrigt", "", (loanOnly ? 1 : 0) + missingFilter.size);
     const og = document.createElement("div");
     og.className = "sugg";
     const toggleChip = (label, on, fn) => { const c = document.createElement("button"); c.className = "chip" + (on ? " on" : ""); c.textContent = label; c.onclick = () => { fn(); refresh(); }; og.appendChild(c); };
     toggleChip(`Utlånade (${books.filter((b) => b.loanTo).length})`, loanOnly, () => { loanOnly = !loanOnly; });
     for (const [k, label] of MISSING) toggleChip(`Saknar ${label} (${books.filter((b) => isMissing(b, k)).length})`, missingFilter.has(k),
       () => { missingFilter.has(k) ? missingFilter.delete(k) : missingFilter.add(k); });
-    body.appendChild(og);
+    if (oOpen) body.appendChild(og);
     const n = selectedOrigins.size + selectedTags.size + excludedOrigins.size + excludedTags.size + selectedCountries.size + excludedCountries.size + (langFilter !== "all" ? 1 : 0) + (loanOnly ? 1 : 0) + missingFilter.size;
     const res = document.createElement("p");
     res.className = "muted";
@@ -2879,8 +2888,8 @@ function drawWorldMap(host, all) {
       if (!mapPick) { info.innerHTML = `${counts.size} ${counts.size === 1 ? "land" : "länder"} · tryck på ett land, zooma med två fingrar eller +/−`; return; }
       svg.querySelectorAll(`path[data-c="${mapPick}"]`).forEach((p) => { p.classList.add("sel"); svg.appendChild(p); });
       const k = counts.get(mapPick) || 0;
-      info.innerHTML = `<b>${esc(countryName(mapPick))}</b>: ${k ? plural(k) : "inga böcker"} <button class="btn-text small show-land">${k ? "Visa böckerna" : "Visa tips"}</button>`;
-      info.querySelector(".show-land").onclick = () => countryPopup(mapPick, all);
+      info.innerHTML = `<b>${esc(countryName(mapPick))}</b>: ${k ? plural(k) : "inga böcker"} <button class="btn-text small show-land">${books.some((b) => b.country.includes(mapPick)) ? "Visa böckerna" : "Visa tips"}</button>`;
+      info.querySelector(".show-land").onclick = () => countryPopup(mapPick);
     };
     apply(); showInfo();
     wrap.querySelector(".map-zoom").onclick = (e) => {
@@ -2918,20 +2927,28 @@ function drawWorldMap(host, all) {
     const up = (e) => {
       if (!pts.has(e.pointerId)) return;
       pts.delete(e.pointerId);
-      if (!pts.size && moved <= 6 && e.type === "pointerup") {
-        mapPick = downC || null; showInfo();
-        if (mapPick) countryPopup(mapPick, all);
-      }
+      tapC = !pts.size && moved <= 6 && e.type === "pointerup" ? (downC || "") : null;
     };
+    // Popupen öppnas på click (som kommer efter att fingret lyfts), annars kan telefonens efterföljande
+    // klick hamna i den nyss öppnade popupen och trigga en knapp där.
+    let tapC = null;
+    svg.addEventListener("click", (e) => {
+      if (tapC === null) return;
+      const c = tapC; tapC = null;
+      e.stopPropagation();
+      mapPick = c || null; showInfo();
+      if (mapPick && !document.querySelector(".land-pop")) countryPopup(mapPick);
+    });
     svg.addEventListener("pointerup", up);
     svg.addEventListener("pointercancel", up);
   }).catch(() => { if (host.isConnected) wrap.innerHTML = `<div class="map-msg">Kartan kunde inte laddas. Den behöver internet första gången.</div>`; });
 }
 
 // Popup för ett land på kartan: författarna och deras böcker, eller tips om vi inte har något därifrån.
-function countryPopup(code, all) {
+// Visar alla böcker från landet i biblioteket, oavsett filter; tips bara om biblioteket saknar böcker därifrån.
+function countryPopup(code) {
   const name = countryName(code);
-  const list = all.filter((b) => b.country.includes(code));
+  const list = books.filter((b) => b.country.includes(code));
   const body = document.createElement("div");
   body.className = "land-pop";
   let dlg;

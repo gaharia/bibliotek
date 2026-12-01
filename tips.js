@@ -409,24 +409,53 @@ async function originOf(author) {
 }
 
 // ---------- Kända författare från ett land (tips i kartvyn) ----------
-// Wikidata: personer med medborgarskap i landet och yrke romanförfattare/poet/dramatiker/essäist/barnboks- eller sf-författare,
-// sorterade efter hur många Wikipedia-språk som har en artikel om dem. Cachas 30 dagar.
+// Snabb väg: Wikidatas sökindex (några korta anrop, oftast under 2 s) med personer som har medborgarskap i landet
+// och yrke romanförfattare/poet/dramatiker/essäist/barnboks- eller sf-författare, sorterade på hur kända de är.
+// Reserv: en SPARQL-fråga som först väljer de 15 mest kända och sedan hämtar namn och verk. Cachas 30 dagar.
+const OCC = ["Q6625963", "Q49757", "Q214917", "Q11774202", "Q4853732", "Q18844224"];
+const countryItems = new Map();
+async function countryItem(iso) {
+  if (!countryItems.has(iso)) countryItems.set(iso, search(`haswbstatement:P297=${iso} -haswbstatement:P576`, 3).then((ids) => ids[0] || null));
+  return countryItems.get(iso);
+}
+async function countryAuthorsFast(iso) {
+  const cq = await countryItem(iso);
+  if (!cq) return [];
+  const { ids } = await rankedSearch(`haswbstatement:P27=${cq} haswbstatement:${OCC.map((o) => "P106=" + o).join("|")}`, 30);
+  if (!ids.length) return [];
+  const ents = await entities(ids, "labels|claims|sitelinks", "sv|en|mul");
+  const people = ids.map((id) => ents[id]).filter((e) => e && claimIds(e, "P31").includes("Q5"))
+    .sort((x, y) => Object.keys(y.sitelinks || {}).length - Object.keys(x.sitelinks || {}).length).slice(0, 15);
+  const workOf = (p) => claimIds(p, "P800")[0];
+  const wl = await entities(people.map(workOf).filter(Boolean), "labels", "sv|en|mul").catch(() => ({}));
+  return people.map((p) => ({ name: label(p), born: year(p, "P569"), work: workOf(p) ? label(wl[workOf(p)]) : "", id: p.id }))
+    .filter((x) => x.name && !/^Q\d+$/.test(x.name));
+}
+async function countryAuthorsSparql(iso) {
+  const q = `SELECT ?p ?pLabel ?born ?w1 ?w2 WHERE {
+  { SELECT ?p (MAX(?l) AS ?links) WHERE {
+      ?c wdt:P297 "${iso}" . ?p wdt:P27 ?c ; wikibase:sitelinks ?l .
+      VALUES ?occ { ${OCC.map((o) => "wd:" + o).join(" ")} } ?p wdt:P106 ?occ . FILTER(?l >= 5)
+    } GROUP BY ?p ORDER BY DESC(?links) LIMIT 15 }
+  OPTIONAL { ?p wdt:P569 ?b . BIND(YEAR(?b) AS ?born) }
+  OPTIONAL { ?p wdt:P800 ?w . OPTIONAL { ?w rdfs:label ?w1 FILTER(LANG(?w1) = "sv") } OPTIONAL { ?w rdfs:label ?w2 FILTER(LANG(?w2) = "en") } }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en,mul". ?p rdfs:label ?pLabel . }
+} ORDER BY DESC(?links)`;
+  const j = await getJson(WDQS + encodeURIComponent(q), 25000);
+  const seen = new Map();
+  for (const r of j.results?.bindings || []) {
+    const id = (r.p?.value || "").split("/").pop();
+    if (!seen.has(id)) seen.set(id, { name: r.pLabel?.value || "", born: r.born ? parseInt(r.born.value, 10) : null, work: "", id });
+    const x = seen.get(id);
+    if (!x.work) x.work = r.w1?.value || r.w2?.value || "";
+  }
+  return [...seen.values()].filter((x) => x.name && !/^Q\d+$/.test(x.name));
+}
 export async function getCountryAuthors(iso, { refresh = false } = {}) {
   if (!/^[A-Z]{2}$/.test(iso)) return [];
   if (!refresh) { const c = cached("land", iso); if (c) return c; }
-  const q = `SELECT ?p ?pLabel ?links (SAMPLE(?by) AS ?born) (SAMPLE(?wsv) AS ?w1) (SAMPLE(?wen) AS ?w2) WHERE {
-  ?c wdt:P297 "${iso}" . ?p wdt:P27 ?c ; wikibase:sitelinks ?links .
-  VALUES ?occ { wd:Q6625963 wd:Q49757 wd:Q214917 wd:Q11774202 wd:Q4853732 wd:Q18844224 } ?p wdt:P106 ?occ .
-  FILTER(?links >= 5)
-  OPTIONAL { ?p wdt:P569 ?b . BIND(YEAR(?b) AS ?by) }
-  OPTIONAL { ?p wdt:P800 ?w . OPTIONAL { ?w rdfs:label ?wsv FILTER(LANG(?wsv) = "sv") } OPTIONAL { ?w rdfs:label ?wen FILTER(LANG(?wen) = "en") } }
-  SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en,mul". ?p rdfs:label ?pLabel . }
-} GROUP BY ?p ?pLabel ?links ORDER BY DESC(?links) LIMIT 15`;
-  const j = await getJson(WDQS + encodeURIComponent(q), 25000);
-  const data = (j.results?.bindings || []).map((r) => ({
-    name: r.pLabel?.value || "", born: r.born ? parseInt(r.born.value, 10) : null,
-    work: r.w1?.value || r.w2?.value || "", id: (r.p?.value || "").split("/").pop()
-  })).filter((x) => x.name && !/^Q\d+$/.test(x.name));
+  let data = await countryAuthorsFast(iso).catch(() => []);
+  if (!data.length) data = await countryAuthorsSparql(iso);
   store("land", iso, data);
   return data;
 }

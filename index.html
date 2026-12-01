@@ -59,8 +59,12 @@
   .chip.toggle { border-style: dashed; font-size: 13px; }
   .chip.excluded { background: transparent; color: #C8553D; border-color: #C8553D; }
   .chip.excluded::before { content: none; }
-  .filters .f-head { display: flex; align-items: baseline; gap: 8px; margin: 12px 0 6px; font-weight: 600; }
-  .filters .f-head small { font-weight: 400; color: var(--on-variant); font-size: 12px; }
+  .filters .f-head { display: flex; align-items: center; gap: 6px; width: 100%; margin: 6px 0 2px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--divider); background: none; font: inherit; font-weight: 600; color: var(--on-surface); text-align: left; cursor: pointer; flex-wrap: wrap; }
+  .filters .f-head .chev { width: 20px; height: 20px; fill: var(--on-variant); transition: transform .15s; flex-shrink: 0; }
+  .filters .f-head.open .chev { transform: rotate(90deg); }
+  .filters .f-head .f-act { background: var(--primary); color: var(--on-primary); font-size: 11px; min-width: 18px; height: 18px; line-height: 18px; border-radius: 9px; text-align: center; padding: 0 5px; }
+  .filters .f-head small { font-weight: 400; color: var(--on-variant); font-size: 12px; margin-left: 4px; }
+  .filters .f-head.open + .sugg { margin: 8px 0 4px; }
   .filters .sugg { display: flex; flex-wrap: wrap; gap: 6px; }
   .muted.small { font-size: 12px; margin: 4px 0 8px; }
   .origin-field { border: 1px solid var(--outline); border-radius: 4px; padding: 14px 10px 4px; margin-top: 16px; }
