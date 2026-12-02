@@ -124,7 +124,7 @@ async function openLibraryWorks(name) {
 }
 
 export async function getWorks(name, { refresh = false } = {}) {
-  if (!refresh) { const c = cached("works", name); if (c) return c; }
+  if (!refresh) { const c = cached("works2", name); if (c) return c; }
   const author = await findAuthor(name);
   let list = [];
   if (author) {
@@ -136,7 +136,7 @@ export async function getWorks(name, { refresh = false } = {}) {
       if (!e || claimIds(e, "P31").includes("Q13442814")) continue; // inte vetenskapliga artiklar
       const isNotable = notable.includes(id), pop = popularity(e), title = label(e);
       if (!title || (!isNotable && pop === 0)) continue;
-      list.push({ title, titles: variants(e), year: year(e, "P577") || "", notable: isNotable, pop, source: "Wikidata" });
+      list.push({ title, titles: variants(e), year: year(e, "P577") || "", notable: isNotable, pop, source: "Wikidata", id, wiki: wikiTitles(e) });
     }
   }
   if (list.length < 3) list = list.concat(await openLibraryWorks(name).catch(() => []));
@@ -147,7 +147,7 @@ export async function getWorks(name, { refresh = false } = {}) {
     if (k && !seen.has(k)) seen.set(k, w);
   }
   const data = { found: !!author, name: author ? label(author) : name, works: [...seen.values()].slice(0, 30) };
-  store("works", name, data);
+  store("works2", name, data);
   return data;
 }
 
@@ -383,11 +383,87 @@ async function authorCountries(author) {
   return [...new Set(out)].slice(0, 4);
 }
 export async function getAuthorPlace(name) {
-  if (!name) return { origin: [], country: [] };
+  const none = { origin: [], country: [], gender: "", awards: [] };
+  if (!name) return none;
   const author = await findAuthor(name);
-  if (!author) return { origin: [], country: [] };
-  const [origin, country] = await Promise.all([originOf(author), authorCountries(author).catch(() => [])]);
-  return { origin, country };
+  if (!author) return none;
+  const [origin, country, awards] = await Promise.all([originOf(author), authorCountries(author).catch(() => []), authorAwards(author).catch(() => [])]);
+  return { origin, country, gender: authorGender(author), awards };
+}
+
+// ---------- Kön och utmärkelser ----------
+// Kön (P21): K = kvinna, M = man, Ö = övrigt; tomt = okänt.
+const GENDER = { Q6581072: "K", Q1052281: "K", Q6581097: "M", Q2449503: "M" };
+export function authorGender(author) {
+  const g = claimIds(author, "P21")[0];
+  return !g ? "" : GENDER[g] || "Ö";
+}
+// Bara stora litterära priser (P166), i rangordning. Pris för ett enskilt verk har kvalificeraren P1686.
+export const AWARDS = [
+  ["Q37922", "Nobelpriset"], ["Q160082", "Bookerpriset"], ["Q2052291", "Internationella Bookerpriset"], ["Q833633", "Pulitzerpriset"],
+  ["Q187300", "Goncourtpriset"], ["Q182419", "Nordiska rådets litteraturpris"], ["Q511874", "Augustpriset"], ["Q81466", "Cervantespriset"],
+  ["Q2640154", "Büchnerpriset"], ["Q169278", "Svenska Akademiens nordiska pris"], ["Q731542", "Stregapriset"], ["Q3873144", "National Book Award"],
+  ["Q580574", "Neustadtpriset"], ["Q19362", "Franz Kafka-priset"], ["Q277787", "Jerusalempriset"], ["Q1088492", "Rómulo Gallegos-priset"],
+  ["Q18884", "Women's Prize for Fiction"], ["Q18945", "Prix Femina"], ["Q755723", "Renaudotpriset"], ["Q1136336", "Costapriset"],
+  ["Q1362723", "Dublin Literary Award"], ["Q784589", "Pulitzerpriset för facklitteratur"], ["Q599254", "Pulitzerpriset för historia"],
+  ["Q285117", "Pulitzerpriset för biografi"], ["Q255032", "Hugopriset"], ["Q266012", "Nebulapriset"], ["Q898527", "World Fantasy Award"],
+  ["Q708830", "Arthur C. Clarke-priset"]
+];
+const AWARD_RANK = new Map(AWARDS.map(([q], i) => [q, i]));
+async function authorAwards(author) {
+  const out = [];
+  for (const c of liveClaims(author, "P166")) {
+    const q = c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value && c.mainsnak.datavalue.value.id;
+    if (!AWARD_RANK.has(q)) continue;
+    const t = c.qualifiers && c.qualifiers.P585 && c.qualifiers.P585[0].datavalue && c.qualifiers.P585[0].datavalue.value.time;
+    const w = c.qualifiers && c.qualifiers.P1686 && c.qualifiers.P1686[0].datavalue && c.qualifiers.P1686[0].datavalue.value.id;
+    out.push({ p: q, y: t ? parseInt(t.slice(1, 5), 10) : 0, wq: w || "" });
+  }
+  const wl = await entities(out.map((a) => a.wq).filter(Boolean), "labels|aliases", VARIANT_LANGS).catch(() => ({}));
+  return out.map((a) => ({ p: a.p, y: a.y, w: a.wq && wl[a.wq] ? variants(wl[a.wq]).slice(0, 6).join("|") : "" }))
+    .sort((a, b) => AWARD_RANK.get(a.p) - AWARD_RANK.get(b.p) || a.y - b.y).slice(0, 20);
+}
+
+// ---------- Wikipedia: författare och böcker ----------
+const wikiTitles = (e) => ({ sv: (e && e.sitelinks && e.sitelinks.svwiki && e.sitelinks.svwiki.title) || "", en: (e && e.sitelinks && e.sitelinks.enwiki && e.sitelinks.enwiki.title) || "" });
+async function wikiSummary(w) {
+  for (const lang of ["sv", "en"]) {
+    if (!w[lang]) continue;
+    try {
+      const j = await getJson(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(w[lang].replace(/ /g, "_"))}`, 6000);
+      if (j && j.extract && j.type !== "disambiguation")
+        return { extract: j.extract, img: (j.thumbnail && j.thumbnail.source) || "", url: (j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page) || "", lang };
+    } catch (e) {}
+  }
+  return null;
+}
+// Kort de första meningarna (högst ~3 meningar / 420 tecken).
+const firstSentences = (t, max = 420) => {
+  const ss = String(t || "").match(/[^.!?]+[.!?]+(\s|$)/g) || [t];
+  let out = "";
+  for (const x of ss) { if ((out + x).length > max && out) break; out += x; if (out.length > 160 && (out.match(/[.!?]/g) || []).length >= 3) break; }
+  return out.trim();
+};
+export async function getAuthorBio(name, { refresh = false } = {}) {
+  if (!name) return null;
+  if (!refresh) { const c = cached("bio", name); if (c) return c; }
+  const author = await findAuthor(name);
+  if (!author) return null;
+  const sum = await wikiSummary(wikiTitles(author));
+  const data = { born: year(author, "P569"), died: year(author, "P570"), extract: sum ? firstSentences(sum.extract) : "", img: sum ? sum.img : "", url: sum ? sum.url : "", lang: sum ? sum.lang : "" };
+  store("bio", name, data);
+  return data;
+}
+export async function getBookSummary(title, authorName, { refresh = false } = {}) {
+  if (!title || !authorName) return null;
+  const key = authorName + "|" + title;
+  if (!refresh) { const c = cached("about", key); if (c) return c; }
+  const w = await getWorks(authorName);
+  const hit = (w.works || []).find((x) => x.wiki && (x.titles && x.titles.length ? x.titles : [x.title]).some((t) => sameTitle(title, t)));
+  const sum = hit ? await wikiSummary(hit.wiki) : null;
+  const data = sum ? { extract: firstSentences(sum.extract, 600), url: sum.url, lang: sum.lang } : { extract: "" };
+  store("about", key, data);
+  return data;
 }
 export async function getOrigin(name) {
   if (!name) return [];
