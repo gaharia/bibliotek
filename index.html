@@ -225,10 +225,14 @@
 
   .lang-filter { height: 36px; border: 1px solid var(--outline); border-radius: 18px; background: var(--surface); color: var(--on-surface); font: inherit; font-size: 14px; font-weight: 500; padding: 0 10px; cursor: pointer; }
   .row .m { font-size: 12px; color: var(--on-variant); margin-top: 1px; }
-  .about-book { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 14px; line-height: 1.45; }
-  .about-book h4 { margin: 0 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--on-variant); }
-  .about-book p { margin: 0 0 6px; }
-  .about-book a { font-size: 13px; color: var(--primary); }
+  .about-book { margin: 4px 0 0; }
+  .about-book .ab-head { font-size: 16px; color: var(--on-surface); margin: 0 0 4px; }
+  .about-book .ab-text { margin: 0; font-size: 14px; line-height: 1.45; color: var(--on-surface); }
+  .about-book .ab-text.muted { color: var(--on-variant); }
+  .about-book.loading .ab-text { min-height: 5.8em; color: var(--on-variant); }
+  .btn-text.wiki-link { margin-top: 6px; }
+  .about-book { padding-top: 4px; }
+  .btn-text.disabled { opacity: .45; pointer-events: none; }
   .author-bio { display: flex; gap: 12px; align-items: flex-start; margin: 0 0 10px; }
   .author-bio .ab-img { width: 72px; height: 88px; object-fit: cover; border-radius: 8px; flex-shrink: 0; background: var(--surface-2); }
   .author-bio .ab-text { flex: 1; min-width: 0; font-size: 14px; line-height: 1.45; }

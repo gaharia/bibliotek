@@ -1419,25 +1419,36 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   markTags();
   requestAnimationFrame(growTags);
   // Om boken: några meningar från Wikipedia (svenska i första hand), bara när verket har en artikel.
-  let about = null;
+  // Platsen är reserverad från början (ingen text som "poppar in"); länken ser ut som de andra länkarna.
+  let about = null, wiki = null;
   if (book && book.title && book.author && !ANTHOLOGY.includes(normName(book.author))) {
     about = document.createElement("div");
-    about.className = "about-book";
-    about.hidden = true;
+    about.className = "about-book loading";
+    about.innerHTML = `<div class="ab-head">Om boken</div><p class="ab-text">Hämtar från Wikipedia …</p>`;
     body.appendChild(about);
+    wiki = document.createElement("a");
+    wiki.className = "btn-text wiki-link disabled";
+    wiki.target = "_blank"; wiki.rel = "noopener";
+    wiki.innerHTML = ICON_OPEN + "Läs mer på Wikipedia";
+    body.appendChild(wiki);
     const wTitle = book.title.replace(/\s*\((i |illustrerad|utdrag)[^)]*\)\s*$/i, "").replace(/,\s*del \d+.*$/i, "").trim();
-    getBookSummary(wTitle, authorNames(naturalName(book.author))[0]).then((x) => {
-      if (!about.isConnected || !x || !x.extract) return;
-      about.innerHTML = `<h4>Om boken</h4><p>${esc(x.extract)}</p>` +
-        (x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">Läs mer på Wikipedia${x.lang === "en" ? " (engelska)" : ""}</a>` : "");
-      about.hidden = false;
-    }).catch(() => {});
+    const done = (x) => {
+      if (!about.isConnected) return;
+      about.classList.remove("loading");
+      const t = about.querySelector(".ab-text");
+      if (x && x.extract) {
+        t.textContent = x.extract;
+        if (x.url) { wiki.href = x.url; wiki.classList.remove("disabled"); wiki.lastChild.textContent = "Läs mer på Wikipedia" + (x.lang === "en" ? " (engelska)" : ""); }
+        else wiki.remove();
+      } else { t.textContent = "Wikipedia har ingen artikel om boken."; t.classList.add("muted"); wiki.remove(); }
+    };
+    getBookSummary(wTitle, authorNames(naturalName(book.author))[0]).then(done).catch(() => done(null));
   }
   const gr = document.createElement("a");
   gr.className = "btn-text";
   gr.target = "_blank";
   gr.rel = "noopener";
-  gr.style.marginTop = "8px";
+  gr.style.marginTop = book ? "0" : "8px";
   gr.innerHTML = ICON_OPEN + "Öppna på Goodreads";
   const updGr = () => { gr.href = goodreadsUrl({ author: inA.value.trim(), title: inT.value.trim(), isbn: normalizeIsbn(inI.value) }); };
   [inA, inT, inI].forEach((i) => i.addEventListener("input", updGr));
@@ -1455,8 +1466,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   // Nya böcker behåller ordningen med författare och titel först.
   if (book) {
     const rest = [fA, fT, fI, langRow, serRow, fO, fC, fNote, loanRow];
-    for (const el of [about, sw, who, fG, ...tagEls, ...rest].filter(Boolean)) body.appendChild(el);
-    for (const el of [gr, av].filter(Boolean)) body.appendChild(el);
+    for (const el of [about, wiki, gr, av, sw, who, fG, ...tagEls, ...rest].filter(Boolean)) body.appendChild(el);
   }
 
   const dlg = dialog({
