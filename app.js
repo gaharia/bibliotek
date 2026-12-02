@@ -97,6 +97,20 @@ function authorSortKey(b) {
   return displayAuthor(a);
 }
 const groupKey = (b) => normName(naturalName(b.author)) || (b.author || "").trim().toLowerCase();
+// En bok med flera författare ("Karl Marx & Friedrich Engels") hör till var och en av dem:
+// den visas under varje författare i listan och räknas för var och en i statistiken.
+// Antologier, "Okänd" m.fl. är en enda grupp som förut.
+function personNames(b) {
+  const a = String(b.author || "").trim();
+  if (!a || ANTHOLOGY.includes(normName(a))) return [];
+  const names = authorNames(a);
+  const ps = (names.length > 1 ? names.slice(0, -1) : names).map((x) => x.replace(/\s*m\.\s?fl\.?$/i, "").trim()).filter(Boolean);
+  return [...new Map(ps.map((x) => [normName(x), x])).values()];
+}
+function authorGroups(b) {
+  const ps = personNames(b);
+  return ps.length > 1 ? ps.map((x) => ({ key: normName(x), name: x })) : [{ key: groupKey(b), name: b.author.trim() }];
+}
 function goodreadsUrl(b) {
   const q = b.isbn ? b.isbn : [b.title, b.author].filter((x) => x && x.trim()).join(" ");
   return "https://www.goodreads.com/search?q=" + encodeURIComponent(q).replace(/%20/g, "+");
@@ -499,6 +513,42 @@ function countryUnits(list) {
   }
   return m;
 }
+const REGION_OF = new Map(Object.entries({
+  "Norden": "SE NO DK FI IS FO GL AX",
+  "Brittiska öarna": "GB IE IM JE GG",
+  "Västeuropa": "FR BE NL LU DE AT CH LI MC",
+  "Sydeuropa": "ES PT IT GR MT SM VA AD CY GI",
+  "Östeuropa": "RU UA BY PL CZ SK HU RO BG MD EE LV LT SI HR BA RS ME MK AL XK GE AM AZ",
+  "Nordamerika": "US CA",
+  "Latinamerika": "MX GT BZ HN SV NI CR PA CU DO HT JM TT BB BS DM GD LC VC AG KN PR CO VE EC PE BO CL AR UY PY BR GY SR GF",
+  "Mellanöstern och Nordafrika": "TR IL PS LB SY IQ IR JO SA AE KW QA BH OM YE EG LY TN DZ MA EH",
+  "Afrika": "NG GH SN ML NE BF CI LR SL GN GW GM MR CV TG BJ CM TD CF CG CD GA GQ ST SD SS ET ER DJ SO KE UG TZ RW BI MW ZM ZW MZ AO NA BW ZA LS SZ MG MU SC KM",
+  "Asien": "CN JP KR KP TW HK MO MN IN PK BD LK NP BT MV AF KZ UZ TM KG TJ VN TH KH LA MM MY SG ID PH BN TL",
+  "Oceanien": "AU NZ PG FJ SB VU WS TO KI TV NR PW FM MH"
+}).flatMap(([r, cs]) => cs.split(" ").map((c) => [c, r])));
+// "Varifrån böckerna kommer": stora länder var för sig, de små ihopslagna i regioner (efter land, inte ursprungstagg).
+const BIG_SHARE = 0.03; // minst 3 % av böckerna (och minst 2 böcker) för att visas som eget land
+function originRows(all) {
+  const units = countryUnits(all), n = all.length;
+  const thr = Math.max(2, Math.ceil(BIG_SHARE * n));
+  const big = [...units].filter(([, k]) => k >= thr);
+  const bigSet = new Set(big.map(([c]) => c));
+  const regions = new Map();
+  for (const [c, k] of units) {
+    if (bigSet.has(c)) continue;
+    const r = REGION_OF.get(c) || "Övriga världen";
+    if (!regions.has(r)) regions.set(r, { k: 0, cs: [] });
+    regions.get(r).k += k; regions.get(r).cs.push(c);
+  }
+  const rows = big.map(([c, k]) => ({ label: countryName(c), k, open: () => countryPopup(c) }));
+  for (const [r, { k, cs }] of regions) {
+    if (cs.length === 1) { rows.push({ label: countryName(cs[0]), k, open: () => countryPopup(cs[0]) }); continue; }
+    const label = [...bigSet].some((c) => REGION_OF.get(c) === r) ? `Övriga ${r}` : r;
+    const names = cs.sort((a, b) => units.get(b) - units.get(a)).map(countryName);
+    rows.push({ label, k, sub: names.join(", "), open: () => bookListPopup(`${label}: ${names.join(", ")}`, all.filter((b) => b.country.some((c) => cs.includes(c)))) });
+  }
+  return rows.sort((a, b) => b.k - a.k || collator.compare(a.label, b.label));
+}
 function countryCounts() {
   const m = new Map();
   for (const b of books) for (const c of b.country) m.set(c, (m.get(c) || 0) + 1);
@@ -824,21 +874,31 @@ function renderList() {
   if (sortMode === "author") {
     const sorted = sortByAuthor(filtered);
     currentSelection = sorted;
-    const groups = new Map();
-    for (const b of sorted) { const k = groupKey(b); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
+    // Grupper per författare; en gemensam bok hamnar under varje författare.
+    const gmap = new Map();
+    for (const b of sorted) for (const { key, name } of authorGroups(b)) {
+      if (!gmap.has(key)) gmap.set(key, { name: "", books: [] });
+      const g = gmap.get(key);
+      if (!g.name || (personNames(b).length <= 1 && name)) g.name = g.name && personNames(b).length > 1 ? g.name : name;
+      g.books.push(b);
+    }
+    const groups = new Map([...gmap.entries()]
+      .sort((x, y) => collator.compare(authorSortKey({ author: x[1].name }), authorSortKey({ author: y[1].name })))
+      .map(([k, g]) => [k, sortByAuthor(g.books.map((b) => ({ ...b, author: g.name, __b: b }))).map((x) => x.__b)]));
+    const groupName = new Map([...gmap.entries()].map(([k, g]) => [k, g.name]));
     for (const [k, gb] of groups) {
       const open = q !== "" || expanded.has(k);
       const h = document.createElement("div");
       h.className = "header" + (open ? " open" : "");
       const allSel = selectMode && gb.every((b) => selected.has(b.id));
       h.innerHTML = (selectMode ? `<button class="icon-btn sel-group" aria-label="Markera alla av författaren">${allSel ? ICON_BOX_ON : ICON_BOX}</button>` : "") +
-        `${ICON_CHEV}<div class="n">${esc(displayAuthor(gb[0].author) || "Okänd författare")}</div>` +
+        `${ICON_CHEV}<div class="n">${esc(displayAuthor(groupName.get(k)) || "Okänd författare")}</div>` +
         `<div class="c">${groupCounts(gb)}</div>`;
       if (selectMode) h.querySelector(".sel-group").onclick = (e) => { e.stopPropagation(); gb.forEach((b) => (allSel ? selected.delete(b.id) : selected.add(b.id))); renderList(); };
-      else addTipsButton(h, gb[0].author.trim());
+      else addTipsButton(h, groupName.get(k));
       h.onclick = () => { if (query) return; expanded.has(k) ? expanded.delete(k) : expanded.add(k); renderList(); };
       list.appendChild(h);
-      if (open) { const al = awardLine(gb, k); if (al) list.appendChild(al); for (const b of gb) list.appendChild(bookRow(b, true)); }
+      if (open) { const al = awardLine(gb.filter((b) => authorGroups(b)[0].key === k), k); if (al) list.appendChild(al); for (const b of gb) list.appendChild(bookRow(b, true)); }
     }
   } else {
     const cmp = sortMode === "title" ? titleCmp : sortMode === "year" ? (a, b) => yearCmp(a, b) || titleCmp(a, b) : (a, b) => b.added - a.added;
@@ -898,10 +958,10 @@ function renderMenu() {
   // Fäll ut/ihop: en rad som växlar. Är någon författare utfälld står det "Fäll ihop alla".
   const foldItem = () => {
     const set = wish ? expandedWish : expanded;
-    const keys = new Set((wish ? wishes.filter((w) => w.kind === wishKind) : books).map(groupKey));
+    const keys = new Set(wish ? wishes.filter((w) => w.kind === wishKind).map(groupKey) : books.flatMap((b) => authorGroups(b).map((g) => g.key)));
     return keys.size && [...keys].every((k) => set.has(k))
       ? ["Fäll ihop alla författare", () => { set.clear(); renderList(); renderMenu(); }]
-      : ["Fäll ut alla författare", () => { (wish ? wishes.filter((w) => w.kind === wishKind) : books).forEach((x) => set.add(groupKey(x))); renderList(); renderMenu(); }];
+      : ["Fäll ut alla författare", () => { keys.forEach((k) => set.add(k)); renderList(); renderMenu(); }];
   };
   if (mode === "stats") items = [["Tillbaka till biblioteket", () => setMode("library")], ["Inställningar …", settingsDialog]];
   else if (wish) items = [
@@ -1338,6 +1398,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
     inG.value = (has ? cur.filter((x) => x.toLowerCase() !== t.toLowerCase()) : [...cur, t]).join(", ");
     markTags(); growTags();
   };
+  const tagStart = body.children.length;
   {
     const lab = document.createElement("div");
     lab.className = "sugg-label";
@@ -1353,12 +1414,14 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
     body.append(lab, g);
   }
   suggestions(body, "Övriga taggar – tryck för att lägga till eller ta bort", toggleTag, META);
+  const tagEls = [...body.children].slice(tagStart);
   inG.addEventListener("input", () => { markTags(); growTags(); });
   markTags();
   requestAnimationFrame(growTags);
   // Om boken: några meningar från Wikipedia (svenska i första hand), bara när verket har en artikel.
+  let about = null;
   if (book && book.title && book.author && !ANTHOLOGY.includes(normName(book.author))) {
-    const about = document.createElement("div");
+    about = document.createElement("div");
     about.className = "about-book";
     about.hidden = true;
     body.appendChild(about);
@@ -1380,12 +1443,20 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   [inA, inT, inI].forEach((i) => i.addEventListener("input", updGr));
   updGr();
   body.appendChild(gr);
+  let av = null;
   if (book && book.author && !ANTHOLOGY.includes(normName(book.author))) {
-    const av = document.createElement("button");
+    av = document.createElement("button");
     av.className = "btn-text";
     av.innerHTML = ICON_TIPS + "Författaren: alla böcker och tips";
     av.onclick = () => { dlg.close(); showTips(book.author.trim()); };
     body.appendChild(av);
+  }
+  // Befintliga böcker: Om boken överst, sedan läst, sedan taggar och därefter övriga uppgifter i vanlig ordning.
+  // Nya böcker behåller ordningen med författare och titel först.
+  if (book) {
+    const rest = [fA, fT, fI, langRow, serRow, fO, fC, fNote, loanRow];
+    for (const el of [about, sw, who, fG, ...tagEls, ...rest].filter(Boolean)) body.appendChild(el);
+    for (const el of [gr, av].filter(Boolean)) body.appendChild(el);
   }
 
   const dlg = dialog({
@@ -1438,7 +1509,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
             commit(chs, `Ändrade ”${short(title)}” och satte land för ${displayAuthor(author)}: ${changed.country.map(countryName).join(", ") || "inget"} (${plural(oc.length + 1)})`);
           } else if (Object.keys(changed).length) updateBookDoc(book.id, changed);
         }
-        expanded.add(groupKey({ author }));
+        authorGroups({ author }).forEach((g) => expanded.add(g.key));
         if (fromScan) snackbar(`”${title}” sparad`, "Skanna nästa", () => startScan(false), 6000);
       } }
     ]
@@ -2968,9 +3039,9 @@ function timelineHtml(all) {
   const col = (i) => `<button class="tl-col${cnt[i] ? "" : " empty"}" data-i="${i}" data-label="${esc(bins[i][0])}" data-n="${cnt[i]}" aria-label="${esc(bins[i][0])}: ${cnt[i]}"><span class="tl-fill" style="height:${cnt[i] ? Math.max(4, (100 * cnt[i]) / max) : 0}%"></span></button>`;
   return `<h3>Tidslinje</h3><div class="timeline" style="--n:${bins.length}"><div class="tl-bars">${bins.map((_, i) => col(i)).join("")}</div>` +
     `<div class="tl-axis">${bins.map((x) => `<span>${esc(x[3])}</span>`).join("")}</div></div>` +
-    `<p class="tl-info muted small">Tryck på en stapel för att se antalet${none ? ` · ${plural(none)} saknar år` : ""}.</p>`;
+    `<p class="tl-info muted small">Tryck på en stapel för att se böckerna${none ? ` · ${plural(none)} saknar år` : ""}.</p>`;
 }
-function wireTimeline(box) {
+function wireTimeline(box, all) {
   const tl = box.querySelector(".timeline"), info = box.querySelector(".tl-info");
   if (!tl) return;
   tl.onclick = (e) => {
@@ -2979,21 +3050,40 @@ function wireTimeline(box) {
     tl.querySelectorAll(".tl-col.sel").forEach((x) => x.classList.remove("sel"));
     c.classList.add("sel");
     info.textContent = `${c.dataset.label}: ${Number(c.dataset.n) ? plural(Number(c.dataset.n)) : "inga böcker"}`;
+    const [, a, z] = timelineBins()[Number(c.dataset.i)];
+    if (Number(c.dataset.n)) bookListPopup(c.dataset.label, all.filter((b) => b.year && b.year >= a && b.year < z));
   };
 }
 // Kön räknas per författare (inte per bok). Antologier och okända författare räknas inte.
-const G_KEYS = [["K", "Kvinnor"], ["M", "Män"], ["Ö", "Övrigt"], ["U", "Okänd"]];
-function genderHtml(all) {
-  const authors = new Map(); // groupKey → { g, books }
-  for (const b of all) {
-    if (ANTHOLOGY.includes(normName(b.author)) || !b.author.trim() || normName(b.author) === "okand") continue;
-    const k = groupKey(b);
-    const a = authors.get(k) || { g: "", books: [] };
-    if (!a.g && b.gender && b.gender !== "U") a.g = b.gender;
-    a.books.push(b);
-    authors.set(k, a);
+const G_KEYS = [["M", "Män"], ["Ö", "Övrigt"], ["U", "Okänd"], ["K", "Kvinnor"]];
+// En post per person. Bokens kön gäller dess första författare; medförfattare får kön från sina egna böcker.
+function authorsOf(list) {
+  const authors = new Map(); // namn-nyckel → { g, books }
+  for (const b of list) {
+    personNames(b).forEach((name, i) => {
+      const k = normName(name);
+      const a = authors.get(k) || { g: "", books: [] };
+      if (!a.g && i === 0 && b.gender && b.gender !== "U") a.g = b.gender;
+      a.books.push(b);
+      authors.set(k, a);
+    });
   }
+  for (const [k, a] of authors) if (!a.g) {
+    const own = books.find((b) => b.gender && b.gender !== "U" && personNames(b).length && normName(personNames(b)[0]) === k);
+    if (own) a.g = own.gender;
+  }
+  return authors;
+}
+let genderPer = "author"; // "author" = varje författare en gång, "book" = varje bok
+function genderHtml(all) {
+  let authors = authorsOf(all);
   if (!authors.size) return "";
+  // Per bok: varje bok blir en egen "författare" med bokens kön, så att samma räkning kan användas.
+  // Per bok räknas varje bok en gång, med den första författarens kön.
+  if (genderPer === "book") {
+    const per = authors;
+    authors = new Map(all.filter((b) => personNames(b).length).map((b) => [b.id, { g: (per.get(normName(personNames(b)[0])) || {}).g || "", books: [b] }]));
+  }
   const tally = (list) => { const t = { K: 0, M: 0, "Ö": 0, U: 0 }; for (const a of list) t[a.g || "U"]++; return t; };
   const row = (label, t) => {
     const sum = t.K + t.M + t["Ö"] + t.U;
@@ -3003,14 +3093,14 @@ function genderHtml(all) {
   };
   const vals = [...authors.values()];
   const tot = tally(vals);
-  let h = `<h3>Författarnas kön</h3><div class="g-legend">${G_KEYS.map(([k, name]) => `<span><i class="g-${k === "Ö" ? "O" : k}"></i>${name} ${tot[k]}</span>`).join("")}</div>`;
+  let h = `<h3>Författarnas kön</h3><div class="seg g-toggle"><button data-g="author"${genderPer === "author" ? ' class="on"' : ""}>Per författare</button><button data-g="book"${genderPer === "book" ? ' class="on"' : ""}>Per bok</button></div><div class="g-legend">${G_KEYS.map(([k, name]) => `<span><i class="g-${k === "Ö" ? "O" : k}"></i>${name} ${tot[k]}</span>`).join("")}</div>`;
   h += row("Alla", tot);
   for (const m of META) { const l = vals.filter((a) => a.books.some((b) => b.tags.includes(m))); if (l.length >= 3) h += row(m, tally(l)); }
   const byC = new Map();
   for (const a of vals) for (const c of new Set(a.books.flatMap((b) => b.country))) { if (!byC.has(c)) byC.set(c, []); byC.get(c).push(a); }
   const top = [...byC.entries()].sort((x, y) => y[1].length - x[1].length).slice(0, 8);
   if (top.length) { h += `<div class="g-sub muted small">Per land (flest författare)</div>`; for (const [c, l] of top) h += row(countryName(c), tally(l)); }
-  return h + `<p class="muted small">Räknat per författare. Rätta könet i författarvyn.</p>`;
+  return h;
 }
 function renderStats() {
   // Statistiken följer filtren (kategori, läst-status, språk, ursprung, taggar), men inte sökrutan.
@@ -3025,32 +3115,40 @@ function renderStats() {
   const fmt = (x) => x.toLocaleString("sv-SE");
   const card = (v, l) => `<div class="card"><div class="v">${v}</div><div class="l">${l}</div></div>`;
   let html = (n !== books.length ? `<p class="stats-scope">Baserat på ${plural(n)} av ${books.length} (filtrerat)</p>` : "") + `<div class="cards">${card(fmt(n), "böcker")}${card(fmt(pages), "sidor")}${card(pct(read, n) + " %", "lästa av någon")}${card(fmt(wishes.length), "på önskelistan")}</div>`;
+  // Varje stapelrad kan ha en åtgärd (4:e elementet): tryck för att se böckerna i en ny ruta.
+  const acts = [];
+  const act = (fn) => (fn ? ` data-act="${acts.push(fn) - 1}" role="button" tabindex="0"` : "");
+  const listOf = (title, pred) => () => bookListPopup(title, all.filter(pred));
   const bars = (title, entries, total) => {
     if (!entries.length) return "";
     const max = Math.max(...entries.map((e) => e[1]), 1);
-    return `<h3>${esc(title)}</h3>` + entries.map(([k, v, extra]) =>
-      `<div class="bar-row"><div class="bl">${esc(k)}</div><div class="bt"><div class="bf" style="width:${Math.max(2, (100 * v) / max)}%"></div></div><div class="bv">${fmt(v)}${total ? ` <small>${pct(v, total)} %</small>` : ""}${extra ? ` <small>${esc(extra)}</small>` : ""}</div></div>`).join("");
+    return `<h3>${esc(title)}</h3>` + entries.map(([k, v, extra, fn, sub]) =>
+      `<div class="bar-row${fn ? " clickable" : ""}"${act(fn)}><div class="bl">${esc(k)}${sub ? `<small class="bl-sub">${esc(sub)}</small>` : ""}</div><div class="bt"><div class="bf" style="width:${Math.max(2, (100 * v) / max)}%"></div></div><div class="bv">${fmt(v)}${total ? ` <small>${pct(v, total)} %</small>` : ""}${extra ? ` <small>${esc(extra)}</small>` : ""}</div></div>`).join("");
   };
   // Läsare
   html += `<h3>Läst per person</h3>` + READERS.map((r) => {
     const rb = all.filter((b) => (b.readBy || []).includes(r));
     const p = rb.reduce((s, b) => s + (b.pages || 0), 0);
-    return `<div class="bar-row"><div class="bl">${esc(r)}</div><div class="bt"><div class="bf" style="width:${Math.max(2, pct(rb.length, n))}%"></div></div><div class="bv">${pct(rb.length, n)} % <small>${fmt(rb.length)} böcker · ${fmt(p)} s.</small></div></div>`;
+    return `<div class="bar-row clickable"${act(() => bookListPopup(`Läst av ${r}`, rb))}><div class="bl">${esc(r)}</div><div class="bt"><div class="bf" style="width:${Math.max(2, pct(rb.length, n))}%"></div></div><div class="bv">${pct(rb.length, n)} % <small>${fmt(rb.length)} böcker · ${fmt(p)} s.</small></div></div>`;
   }).join("") + (() => {
     const both = all.filter((b) => READERS.every((r) => (b.readBy || []).includes(r))).length;
     return `<p class="muted small">Båda har läst ${plural(both)}.</p>`;
   })();
   const count = (fn) => { const m = new Map(); for (const b of all) for (const k of fn(b)) m.set(k, (m.get(k) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0])); };
   html += `<h3>Länder</h3><div class="world-host"></div>`;
-  const lands = [...countryUnits(all).entries()].map(([c, k]) => [countryName(c), k]).sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
   const noLand = all.filter((b) => !b.country.length).length;
-  html += bars("Flest böcker från", lands.slice(0, 10), n) + (noLand ? `<p class="muted small">${plural(noLand)} saknar land.</p>` : "");
-  html += bars("Kategori", META.map((m) => [m, all.filter((b) => b.tags.includes(m)).length]).filter((e) => e[1]), n);
-  html += bars("Ursprung", count((b) => (b.origin.length ? b.origin : ["Okänt"])), n);
-  html += bars("Språk", count((b) => [b.language || "Okänt"]), n);
+  const oRows = originRows(all);
+  html += oRows.length
+    ? bars("Varifrån böckerna kommer", oRows.map((r) => [r.label, r.k, null, r.open, r.sub]), n) +
+      `<p class="muted small">Länder med minst ${Math.round(BIG_SHARE * 100)} % av böckerna visas var för sig, övriga slås ihop till regioner.${noLand ? ` ${plural(noLand)} saknar land.` : ""}</p>`
+    : `<h3>Varifrån böckerna kommer</h3><p class="muted small">Inga böcker har land ännu.</p>`;
+  html += bars("Kategori", META.map((m) => [m, all.filter((b) => b.tags.includes(m)).length, null, listOf(m, (b) => b.tags.includes(m))]).filter((e) => e[1]), n);
+  html += bars("Språk", count((b) => [b.language || "Okänt"]).map(([k, v]) => [k, v, null, listOf(k, (b) => (b.language || "Okänt") === k)]), n);
   html += timelineHtml(all);
   html += genderHtml(all);
-  const topA = count((b) => (isAnthology(b) ? [] : [displayAuthor(b.author)])).slice(0, 10);
+  // Flera författare: boken räknas för var och en av dem.
+  const people = (b) => (isAnthology(b) ? [] : personNames(b).map((x) => displayAuthor(x)));
+  const topA = count(people).slice(0, 10).map(([k, v]) => [k, v, null, listOf(k, (b) => people(b).includes(k))]);
   html += bars("Flest böcker av", topA, 0);
   const loans = all.filter((b) => b.loanTo).length, series = new Set(all.filter((b) => b.series).map(seriesKey)).size;
   html += `<h3>Övrigt</h3><p class="muted">${plural(loans)} utlånade · ${series} bokserier · ${fmt(Math.round(pages / Math.max(1, all.filter((b) => b.pages).length)))} sidor i snitt</p>`;
@@ -3058,7 +3156,10 @@ function renderStats() {
   list.appendChild(box);
   const host = box.querySelector(".world-host");
   if (host) drawWorldMap(host, all);
-  wireTimeline(box);
+  wireTimeline(box, all);
+  box.querySelectorAll(".g-toggle button").forEach((b) => { b.onclick = () => { if (genderPer !== b.dataset.g) { genderPer = b.dataset.g; const y = $("list").scrollTop; renderStats(); $("list").scrollTop = y; } }; });
+  box.addEventListener("click", (e) => { const r = e.target.closest("[data-act]"); if (r) acts[Number(r.dataset.act)](); });
+  box.addEventListener("keydown", (e) => { const r = e.target.closest("[data-act]"); if (r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); acts[Number(r.dataset.act)](); } });
   $("selBar").hidden = true;
 }
 
@@ -3155,6 +3256,36 @@ function drawWorldMap(host, all) {
   }).catch(() => { if (host.isConnected) wrap.innerHTML = `<div class="map-msg">Kartan kunde inte laddas. Den behöver internet första gången.</div>`; });
 }
 
+// Böcker grupperade per författare (används i popuper från kartan och statistiken).
+// Tryck på en författare för författarvyn, på en bok för att öppna den.
+function renderBookGroups(body, list, close) {
+  const groups = new Map();
+  for (const b of sortByAuthor(list)) { const k = groupKey(b); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
+  body.insertAdjacentHTML("beforeend", `<p class="muted small">${plural(list.length)} av ${groups.size} författare</p>`);
+  for (const gb of groups.values()) {
+    const a = document.createElement("button");
+    a.className = "land-author";
+    a.innerHTML = `${esc(displayAuthor(gb[0].author) || "Okänd författare")} <small>${gb.length}</small>`;
+    a.onclick = () => showTips(gb[0].author.trim());
+    body.appendChild(a);
+    for (const b of gb) {
+      const r = document.createElement("button");
+      r.className = "land-book";
+      const st = b.read ? "Läst" : "";
+      r.innerHTML = `<span>${esc(b.title || "(utan titel)")}</span>${b.year ? `<small>${b.year}</small>` : ""}${st ? `<small class="lb-read">${st}</small>` : ""}`;
+      r.onclick = () => { close(); editBook(b); };
+      body.appendChild(r);
+    }
+  }
+}
+function bookListPopup(title, list) {
+  const body = document.createElement("div");
+  body.className = "land-pop";
+  let dlg;
+  if (list.length) renderBookGroups(body, list, () => dlg.close());
+  else body.innerHTML = `<p class="muted small">Inga böcker.</p>`;
+  dlg = dialog({ title, body, buttons: [{ label: "Stäng" }] });
+}
 // Popup för ett land på kartan: författarna och deras böcker, eller tips om vi inte har något därifrån.
 // Visar alla böcker från landet i biblioteket, oavsett filter; tips bara om biblioteket saknar böcker därifrån.
 function countryPopup(code) {
@@ -3183,24 +3314,7 @@ function countryPopup(code) {
     }
   };
   if (list.length) {
-    const groups = new Map();
-    for (const b of sortByAuthor(list)) { const k = groupKey(b); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
-    body.insertAdjacentHTML("beforeend", `<p class="muted small">${plural(list.length)} av ${groups.size} författare</p>`);
-    for (const gb of groups.values()) {
-      const a = document.createElement("button");
-      a.className = "land-author";
-      a.innerHTML = `${esc(displayAuthor(gb[0].author) || "Okänd författare")} <small>${gb.length}</small>`;
-      a.onclick = () => showTips(gb[0].author.trim());
-      body.appendChild(a);
-      for (const b of gb) {
-        const r = document.createElement("button");
-        r.className = "land-book";
-        const st = b.read ? "Läst" : "";
-        r.innerHTML = `<span>${esc(b.title || "(utan titel)")}</span>${b.year ? `<small>${b.year}</small>` : ""}${st ? `<small class="lb-read">${st}</small>` : ""}`;
-        r.onclick = () => { dlg.close(); editBook(b); };
-        body.appendChild(r);
-      }
-    }
+    renderBookGroups(body, list, () => dlg.close());
     const more = document.createElement("button");
     more.className = "btn-text small";
     more.textContent = `Fler tips från ${name}`;
