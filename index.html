@@ -350,6 +350,21 @@
   .g-toggle button { border: 0; background: none; color: var(--on-surface); font: inherit; font-size: 13px; padding: 5px 12px; cursor: pointer; }
   .g-toggle button + button { border-left: 1px solid var(--outline); }
   .g-toggle button.on { background: var(--primary-container); font-weight: 600; }
+  /* Läst-läge i bokrutan: Oläst / Delvis läst / Läst */
+  .read-row { margin-top: 14px; }
+  .read-seg { display: flex; border: 1px solid var(--outline); border-radius: 20px; overflow: hidden; }
+  .read-seg button { flex: 1; border: 0; background: none; color: var(--on-surface); font: inherit; font-size: 14px; padding: 9px 4px; cursor: pointer; }
+  .read-seg button + button { border-left: 1px solid var(--outline); }
+  .read-seg button.on { background: var(--primary-container); font-weight: 600; }
+  .partial-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .partial-row[hidden] { display: none; }
+  .field.pages-read { flex: 0 0 96px; margin-top: 14px; }
+  .field.pages-read label { left: 50%; transform: translateX(-50%); white-space: nowrap; }
+  .field.pages-read input, .field.pages-read input:focus { text-align: center; padding: 0 4px; }
+  .pr-of { font-size: 14px; color: var(--on-variant); margin-top: 8px; white-space: nowrap; }
+  .pr-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--divider); overflow: hidden; margin-top: 8px; }
+  .pr-bar[hidden] { display: none; }
+  .pr-bar i { display: block; height: 100%; background: var(--primary); }
   .g-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--on-variant); margin: 0 0 6px; }
   .g-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   .g-row { display: grid; grid-template-columns: 34% 1fr 92px; gap: 8px; align-items: center; margin: 5px 0; font-size: 13px; }
@@ -422,6 +437,7 @@
   <div class="segmented" id="statusGroup">
     <button data-s="all" class="on">Alla</button>
     <button data-s="unread">Olästa</button>
+    <button data-s="partial">Delvis</button>
     <button data-s="read">Lästa</button>
   </div>
   <div class="segmented" id="wishKindGroup" style="display:none"></div>
