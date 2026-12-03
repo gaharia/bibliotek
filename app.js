@@ -2072,7 +2072,8 @@ function toRows(grid) {
     const cell = (c) => (c === null ? "" : String(r[c] ?? "").trim());
     const borrowedFrom = cell(boCol), shelf = cell(shCol), shelfLevel = cell(slCol);
     const gift = giCol !== null && /^(ja|j|x|yes|y|1|true|sant)$/i.test(String(r[giCol] || "").trim());
-    out.push({ author, title, tags, read: readBy.length ? true : read, isbn, note, language, pages, readBy, origin, country, year, series, seriesNo, loanTo, borrowedFrom, shelf, shelfLevel, pagesRead, gift });
+    // Delvis läst vinner över "Läst av" (exporten skriver både "Delvis (120 s.)" och vem som läser).
+    out.push({ author, title, tags, read: pagesRead ? false : readBy.length ? true : read, isbn, note, language, pages, readBy, origin, country, year, series, seriesNo, loanTo, borrowedFrom, shelf, shelfLevel, pagesRead, gift });
   }
   return out;
 }
@@ -2170,7 +2171,7 @@ function planImport(rows, common, replace = false) {
       if (r.language && r.language !== ex.language) f.language = r.language;
     } else if (!ex.origin.length && r.origin.length) f.origin = r.origin;
     if ((r.country || []).length && (replace ? !sameVal([...r.country].sort(), [...ex.country].sort()) : !ex.country.length)) f.country = r.country;
-    if (r.read === true && !ex.read) f.read = true;
+    if (r.read === true && !ex.read) { f.read = true; if (ex.pagesRead) f.pagesRead = 0; }
     if (!ex.isbn && r.isbn) f.isbn = r.isbn;
     if (!ex.language && r.language) f.language = r.language;
     if (!ex.pages && r.pages) f.pages = r.pages;
@@ -2184,7 +2185,7 @@ function planImport(rows, common, replace = false) {
     if (!ex.read && !ex.pagesRead && r.pagesRead) f.pagesRead = r.pagesRead;
     if (!ex.shelfLevel && r.shelfLevel) f.shelfLevel = r.shelfLevel;
     const rb = [...new Set([...(ex.readBy || []), ...(r.readBy || [])])];
-    if (rb.length !== (ex.readBy || []).length) { f.readBy = rb; if (!ex.read) f.read = true; }
+    if (rb.length !== (ex.readBy || []).length) { f.readBy = rb; if (!ex.read && !isPartial(ex) && !r.pagesRead) f.read = true; }
     if ((!ex.pages && !r.pages) || (!ex.year && !r.year)) needPages.push({ id: ex.id, isbn: ex.isbn || r.isbn, author: ex.author, title: ex.title, pages: ex.pages || r.pages, year: ex.year || r.year });
     const ch = bookChange(ex.id, f);
     if (ch) {
@@ -2239,8 +2240,24 @@ function sameAuthor(a, b) {
   if (!x || !y) return false;
   if (x === y) return true;
   const xs = x.split(" "), ys = y.split(" ");
-  // "Leo Tolstoj" = "Lev Tolstoj": samma efternamn och samma initial.
-  return xs[xs.length - 1] === ys[ys.length - 1] && xs[0][0] === ys[0][0];
+  if (xs[xs.length - 1] !== ys[ys.length - 1]) return false;
+  // Samma efternamn och förnamn som stämmer: lika, en initial ("V. I. Lenin" = "Vladimir Lenin") eller bara en bokstav
+  // olika ("Leo Tolstoj" = "Lev Tolstoj"). Inte bara samma initial: "Kerstin Ekman" är inte "Kajsa Ekis Ekman".
+  const f = xs[0], g = ys[0];
+  if (f === g) return true;
+  if (f.length === 1 || g.length === 1) return f[0] === g[0];
+  return f[0] === g[0] && nearlySame(f, g);
+}
+// Högst en bokstav skiljer (byte, tillägg eller borttagning).
+function nearlySame(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, diff = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++diff > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return diff + (a.length - i) + (b.length - j) <= 1;
 }
 // Böcker med "Antologi" (eller liknande) som författare räknas inte som att man
 // "har" en viss författare – deras bidragsgivare ska fortfarande kunna föreslås.
