@@ -426,17 +426,16 @@ async function authorAwards(author) {
 
 // ---------- Wikipedia: författare och böcker ----------
 const wikiTitles = (e) => ({ sv: (e && e.sitelinks && e.sitelinks.svwiki && e.sitelinks.svwiki.title) || "", en: (e && e.sitelinks && e.sitelinks.enwiki && e.sitelinks.enwiki.title) || "" });
-async function wikiSummary(w) {
-  for (const lang of ["sv", "en"]) {
-    if (!w[lang]) continue;
-    try {
-      const j = await getJson(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(w[lang].replace(/ /g, "_"))}`, 6000);
-      if (j && j.extract && j.type !== "disambiguation")
-        return { extract: j.extract, img: (j.thumbnail && j.thumbnail.source) || "", url: (j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page) || "", lang };
-    } catch (e) {}
-  }
+async function wikiOne(lang, title) {
+  if (!title) return null;
+  try {
+    const j = await getJson(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, "_"))}`, 6000);
+    if (j && j.extract && j.type !== "disambiguation")
+      return { extract: j.extract, img: (j.thumbnail && j.thumbnail.source) || "", url: (j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page) || "", lang, src: lang === "en" ? "engelska Wikipedia" : "Wikipedia" };
+  } catch (e) {}
   return null;
 }
+async function wikiSummary(w) { return (await wikiOne("sv", w.sv)) || (await wikiOne("en", w.en)); }
 // Kort de första meningarna (högst ~3 meningar / 420 tecken).
 const firstSentences = (t, max = 420) => {
   const ss = String(t || "").match(/[^.!?]+[.!?]+(\s|$)/g) || [t];
@@ -444,25 +443,91 @@ const firstSentences = (t, max = 420) => {
   for (const x of ss) { if ((out + x).length > max && out) break; out += x; if (out.length > 160 && (out.match(/[.!?]/g) || []).length >= 3) break; }
   return out.trim();
 };
+// Text från HTML/markdown (Google Books och Open Library) till ren text.
+const plainText = (t) => String(t || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+  .replace(/\r?\n[-–]{3,}[\s\S]*$/, "").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
+const textOf = (d) => plainText(typeof d === "string" ? d : d && d.value);
+// Wikidatas kortbeskrivning (t.ex. "roman av Gabriel García Márquez från 1967").
+async function wdDescription(id) {
+  if (!id) return null;
+  try {
+    const e = (await entities([id], "descriptions", "sv|en"))[id];
+    const d = e && e.descriptions && (e.descriptions.sv || e.descriptions.en);
+    if (d && d.value) return { extract: d.value.charAt(0).toUpperCase() + d.value.slice(1) + ".", url: `https://www.wikidata.org/wiki/${id}`, src: "Wikidata" };
+  } catch (e) {}
+  return null;
+}
+// Google Books: förlagets beskrivning. Med ISBN i första hand, annars titel + författare (titeln måste stämma).
+async function googleBooks(isbn, title, authorName) {
+  const q = isbn ? `isbn:${isbn}` : `intitle:"${title}" inauthor:"${authorName}"`;
+  try {
+    const j = await getJson("https://www.googleapis.com/books/v1/volumes?maxResults=5&q=" + encodeURIComponent(q), 7000);
+    for (const it of (j && j.items) || []) {
+      const v = it.volumeInfo || {};
+      if (!isbn && !sameTitle(title, v.title || "")) continue;
+      const t = plainText(v.description);
+      if (t.length > 40) return { extract: firstSentences(t, 600), url: v.infoLink || v.canonicalVolumeLink || "", src: "Google Books" };
+    }
+  } catch (e) {}
+  return null;
+}
+// Open Library: verkets beskrivning, via ISBN eller sökning på titel och författare.
+async function openLibraryBook(isbn, title, authorName) {
+  const OL = "https://openlibrary.org";
+  try {
+    let key = "";
+    if (isbn) { const e = await getJson(`${OL}/isbn/${isbn}.json`, 7000).catch(() => null); key = (e && e.works && e.works[0] && e.works[0].key) || ""; }
+    if (!key && title) {
+      const j = await getJson(`${OL}/search.json?limit=3&fields=key,title&title=${encodeURIComponent(title)}&author=${encodeURIComponent(authorName || "")}`, 7000);
+      const d = ((j && j.docs) || []).find((x) => sameTitle(title, x.title || ""));
+      key = (d && d.key) || "";
+    }
+    if (!key) return null;
+    const w = await getJson(`${OL}${key}.json`, 7000);
+    const t = textOf(w && w.description);
+    if (t.length > 40) return { extract: firstSentences(t, 600), url: `${OL}${key}`, src: "Open Library" };
+  } catch (e) {}
+  return null;
+}
+async function openLibraryAuthor(name) {
+  const OL = "https://openlibrary.org";
+  try {
+    const j = await getJson(`${OL}/search/authors.json?limit=5&q=${encodeURIComponent(name)}`, 7000);
+    const n = normName(name);
+    const d = ((j && j.docs) || []).find((x) => normName(x.name || "") === n || (x.alternate_names || []).some((a) => normName(a) === n));
+    if (!d) return null;
+    const a = await getJson(`${OL}/authors/${d.key}.json`, 7000);
+    const t = textOf(a && a.bio);
+    if (t.length > 40) return { extract: firstSentences(t), url: `${OL}/authors/${d.key}`, src: "Open Library" };
+  } catch (e) {}
+  return null;
+}
+// Presentationer hämtas från första källan som har text, i ordning:
+// författare: svenska Wikipedia → engelska Wikipedia → Open Library → Wikidata
+// böcker: svenska Wikipedia → Google Books → engelska Wikipedia → Open Library → Wikidata
 export async function getAuthorBio(name, { refresh = false } = {}) {
   if (!name) return null;
-  if (!refresh) { const c = cached("bio", name); if (c) return c; }
-  const author = await findAuthor(name);
-  if (!author) return null;
-  const sum = await wikiSummary(wikiTitles(author));
-  const data = { born: year(author, "P569"), died: year(author, "P570"), extract: sum ? firstSentences(sum.extract) : "", img: sum ? sum.img : "", url: sum ? sum.url : "", lang: sum ? sum.lang : "" };
-  store("bio", name, data);
+  if (!refresh) { const c = cached("bio2", name); if (c) return c; }
+  const author = await findAuthor(name).catch(() => null);
+  const w = wikiTitles(author);
+  const sum = (await wikiOne("sv", w.sv)) || (await wikiOne("en", w.en)) || (await openLibraryAuthor(name)) || (author ? await wdDescription(author.id) : null);
+  if (!author && !sum) return null;
+  const data = { born: author ? year(author, "P569") : null, died: author ? year(author, "P570") : null, extract: sum ? firstSentences(sum.extract) : "",
+    img: (sum && sum.img) || "", url: sum ? sum.url : "", lang: (sum && sum.lang) || "", src: sum ? sum.src : "" };
+  store("bio2", name, data);
   return data;
 }
-export async function getBookSummary(title, authorName, { refresh = false } = {}) {
-  if (!title || !authorName) return null;
-  const key = authorName + "|" + title;
-  if (!refresh) { const c = cached("about", key); if (c) return c; }
-  const w = await getWorks(authorName);
-  const hit = (w.works || []).find((x) => x.wiki && (x.titles && x.titles.length ? x.titles : [x.title]).some((t) => sameTitle(title, t)));
-  const sum = hit ? await wikiSummary(hit.wiki) : null;
-  const data = sum ? { extract: firstSentences(sum.extract, 600), url: sum.url, lang: sum.lang } : { extract: "" };
-  store("about", key, data);
+export async function getBookSummary(title, authorName, { refresh = false, isbn = "" } = {}) {
+  if (!title) return null;
+  const key = (authorName || "") + "|" + title + "|" + (isbn || "");
+  if (!refresh) { const c = cached("about2", key); if (c) return c; }
+  const w = authorName ? await getWorks(authorName).catch(() => ({ works: [] })) : { works: [] };
+  const hit = (w.works || []).find((x) => (x.titles && x.titles.length ? x.titles : [x.title]).some((t) => sameTitle(title, t)));
+  const wt = hit && hit.wiki ? hit.wiki : { sv: "", en: "" };
+  const sum = (await wikiOne("sv", wt.sv)) || (await googleBooks(isbn, title, authorName)) || (await wikiOne("en", wt.en)) ||
+    (await openLibraryBook(isbn, title, authorName)) || (hit ? await wdDescription(hit.id) : null);
+  const data = sum ? { extract: firstSentences(sum.extract, 600), url: sum.url, lang: sum.lang || "", src: sum.src } : { extract: "" };
+  store("about2", key, data);
   return data;
 }
 export async function getOrigin(name) {
