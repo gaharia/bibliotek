@@ -1701,8 +1701,8 @@ function finalDeleteAll(backedUp) {
 $("addBtn").onclick = () => (mode === "wish" ? editWish(null) : editBook(null));
 
 // ---------- Streckkod ----------
-// Kameraskanning fungerar i Chrome på Android. På iPhone saknar Safari streckkodsläsning,
-// så där skriver man in ISBN (uppslaget av författare och titel fungerar ändå).
+// Kameraskanning: Android använder webbläsarens egen läsare, iPhone (och datorer utan sådan) ZXing från barcode.js.
+// Går kameran inte att starta kan man alltid skriva in ISBN.
 let scanStream = null;
 let scanning = false;
 let scanCheck = false; // "Har vi den?": bara kolla, lägg inte till
@@ -1713,19 +1713,39 @@ function setScanMode(check) {
   for (const b of document.querySelectorAll("#scanTabs button")) b.classList.toggle("on", (b.dataset.m === "check") === scanCheck);
 }
 for (const b of document.querySelectorAll("#scanTabs button")) b.onclick = () => setScanMode(b.dataset.m === "check");
+// Streckkodsläsare: webbläsarens egen (Chrome på Android) om den kan läsa EAN-13, annars ZXing (WebAssembly) som ligger
+// i appen själv – iPhone/Safari saknar BarcodeDetector. Laddas bara när den behövs.
+const SCAN_FORMATS = ["ean_13", "ean_8", "upc_a"];
+let zxingDetector = null;
+async function makeDetector() {
+  if ("BarcodeDetector" in window) {
+    try {
+      const ok = await BarcodeDetector.getSupportedFormats();
+      if (ok.includes("ean_13")) return new BarcodeDetector({ formats: SCAN_FORMATS });
+    } catch (e) {}
+  }
+  if (!zxingDetector) {
+    const m = await import("./barcode.js");
+    const wasm = new URL("./zxing_reader.wasm", import.meta.url).href;
+    await m.prepareZXingModule({ overrides: { locateFile: (path, prefix) => (path.endsWith(".wasm") ? wasm : prefix + path) }, fireImmediately: true });
+    zxingDetector = new m.BarcodeDetector({ formats: SCAN_FORMATS });
+  }
+  return zxingDetector;
+}
 async function startScan(check = false) {
   setScanMode(check === true);
-  if (!("BarcodeDetector" in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    manualIsbn("Den här webbläsaren kan inte skanna streckkoder (gäller iPhone). Skriv in ISBN-numret, så hämtas författare och titel.");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    manualIsbn("Den här webbläsaren kan inte använda kameran. Skriv in ISBN-numret, så hämtas författare och titel.");
     return;
   }
   let detector;
   try {
-    detector = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a"] });
-    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    // Kameran startas först (direkt efter trycket), läsaren laddas samtidigt.
+    const cam = navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    [scanStream, detector] = await Promise.all([cam, makeDetector()]);
   } catch (err) {
     stopScan();
-    manualIsbn("Kameran kunde inte startas (" + (err && err.message ? err.message : err) + "). Skriv in ISBN i stället.");
+    manualIsbn("Skannern kunde inte startas (" + (err && err.message ? err.message : err) + "). Skriv in ISBN i stället.");
     return;
   }
   const video = $("scanVideo");
