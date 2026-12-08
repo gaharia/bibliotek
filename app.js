@@ -475,7 +475,7 @@ const fieldNames = (keys) => [...new Set(keys.map((k) => FIELD_NAMES[k] || k))].
 // ---------- Tillstånd ----------
 let query = "";
 const selectedTags = new Set();     // övriga taggar (alla måste finnas)
-const selectedMeta = new Set(["Skönlitteratur"]); // metataggar (någon av dem) – Skönlitteratur är förvald vid start
+const selectedMeta = new Set(); // metataggar (någon av dem); tom = "Alla". Startvärdet kommer från startvyn nedan.
 const selectedCountries = new Set(), excludedCountries = new Set(); // länder (något av dem)
 const selectedOrigins = new Set();  // ursprung (något av dem)
 let includePolitics = false;
@@ -498,6 +498,34 @@ let langFilter = "all";
 const langOf = (b) => (["Svenska", "Engelska", "Ryska"].includes(b.language) ? b.language : "Övrigt");
 const expanded = new Set();
 let currentSelection = [];
+// Startvy: det filter appen öppnas med. Grundinställningen gäller alla; var och en kan spara en egen på sin telefon
+// (Inställningar → Startvy). "Rensa filter" går tillbaka till startvyn.
+const START_KEY = "bibliotek-startvy";
+const DEFAULT_VIEW = { meta: ["Skönlitteratur", "Sakprosa", "Poesi"], politics: false, status: "all", reader: null, lang: "all" };
+function loadStartView() {
+  try { const v = JSON.parse(localStorage.getItem(START_KEY) || "null"); if (v && Array.isArray(v.meta)) return { ...DEFAULT_VIEW, ...v, own: true }; } catch (e) {}
+  return { ...DEFAULT_VIEW, own: false };
+}
+function currentView() {
+  return { meta: META.filter((m) => selectedMeta.has(m)), politics: includePolitics, status: statusFilter, reader: statusReader, lang: langFilter };
+}
+// Alla metataggar valda betyder samma sak som "Alla" (inget kategorifilter).
+function applyView(v) {
+  selectedMeta.clear();
+  const meta = (v.meta || []).filter((m) => META.includes(m));
+  if (meta.length < META.length) meta.forEach((m) => selectedMeta.add(m));
+  includePolitics = !!v.politics;
+  statusFilter = ["all", "unread", "partial", "read"].includes(v.status) ? v.status : "all";
+  statusReader = statusFilter === "all" || statusFilter === "partial" ? null : READERS.includes(v.reader) ? v.reader : null;
+  langFilter = v.lang || "all";
+}
+function viewSummary(v) {
+  const meta = (v.meta || []).filter((m) => META.includes(m));
+  const cats = !meta.length || meta.length === META.length ? "Alla" : meta.join(", ") + (meta.includes("Sakprosa") && v.politics ? " (inkl. politik)" : "");
+  const st = { all: "Alla", unread: "Olästa", partial: "Delvis", read: "Lästa" }[v.status] || "Alla";
+  return `${cats} · ${st}${v.reader ? " av " + v.reader : ""}${v.lang && v.lang !== "all" ? " · " + v.lang : ""}`;
+}
+applyView(loadStartView());
 let selectMode = false;             // markera flera böcker (massredigering, tipslista)
 const selected = new Set();
 let giftOnly = false;               // önskelistan: bara presenttips
@@ -698,7 +726,7 @@ function renderChips() {
   // Rad 3: metataggar
   const el = $("chips");
   el.style.display = books.length ? "flex" : "none";
-  el.innerHTML = "";
+  el.innerHTML = `<span class="flab">Typ</span>`;
   const chip = (label, on, onclick, cls = "") => {
     const c = document.createElement("button");
     c.className = "chip" + (on ? " on" : "") + (cls ? " " + cls : "");
@@ -707,16 +735,15 @@ function renderChips() {
     el.appendChild(c);
     return c;
   };
-  // "Alla" väljer alla metataggar (inkl. politisk sakprosa); tryck igen för att avmarkera alla.
-  // Inget valt = alla böcker. Raden bryts vid behov så att alla metataggar får plats.
-  const allOn = META.every((m) => selectedMeta.has(m));
-  chip("Alla", allOn, () => {
-    if (allOn) selectedMeta.clear(); else { META.forEach((m) => selectedMeta.add(m)); includePolitics = true; }
-    renderChips(); renderList();
-  }, "all-meta");
+  // "Alla" = inget kategorifilter: bara "Alla" är markerad och alla böcker visas (även politisk sakprosa).
+  // Tryck på en kategori → bara den. Avmarkeras sista kategorin → tillbaka till "Alla".
+  const allOn = selectedMeta.size === 0;
+  chip("Alla", allOn, () => { if (!allOn) { selectedMeta.clear(); renderChips(); renderList(); } }, "all-meta");
   for (const m of META) {
     const c = chip(m, selectedMeta.has(m), () => {
-      selectedMeta.has(m) ? selectedMeta.delete(m) : selectedMeta.add(m); renderChips(); renderList();
+      selectedMeta.has(m) ? selectedMeta.delete(m) : selectedMeta.add(m);
+      if (selectedMeta.size === META.length) selectedMeta.clear(); // alla valda = "Alla"
+      renderChips(); renderList();
     });
     c.insertAdjacentHTML("beforeend", `<small>${counts.get(m) || 0}</small>`);
     if (m === "Sakprosa" && selectedMeta.has("Sakprosa")) {
@@ -762,10 +789,13 @@ function renderChips() {
   $("filterBtn").classList.toggle("on", active.length > 0);
 }
 
+// Rensa: tillbaka till startvyn (den egna om en sådan är sparad) och inga filter från filterpanelen.
 function clearFilters() {
-  selectedOrigins.clear(); selectedTags.clear(); excludedOrigins.clear(); excludedTags.clear(); langFilter = "all";
+  selectedOrigins.clear(); selectedTags.clear(); excludedOrigins.clear(); excludedTags.clear();
   selectedCountries.clear(); excludedCountries.clear();
   loanOnly = false; borrowedOnly = false; awardOnly = false; missingFilter.clear();
+  applyView(loadStartView());
+  syncStatusUI();
   renderChips(); renderList();
 }
 // Filterpanel: Språk, Ursprung (något av) och Taggar (alla valda).
@@ -1004,13 +1034,16 @@ function refreshAll() {
   $("wishBtn").querySelector("span").textContent = wishes.length ? `Önskelista (${wishes.length})` : "Önskelista";
   $("wishBtn").setAttribute("aria-label", "Visa önskelistan");
   $("statusGroup").style.display = wish ? "none" : "";
+  $("statusLab").style.display = wish ? "none" : "";
+  // Navigeringsraden längst ner ersätter önskelisteknappen, tillbakapilen och Statistik i menyn.
+  document.querySelectorAll("#bottomNav button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+  $("wishCount").textContent = wishes.length || "";
   $("wishKindGroup").style.display = wish ? "" : "none";
-  // I önskelistan och statistiken: tillbakapil i titelraden i stället för önskelisteknappen (sparar en rad).
-  $("backBtn").hidden = mode === "library";
+  $("backBtn").hidden = true;
   // Statistiken är en egen vy utan sök, filter och knappar.
   // Statistiken har filter (kategori, läst-status, filterknappen) men ingen sökruta och inga lägg till-knappar.
   for (const id of ["searchWrap", "count"]) $(id).style.display = stats ? "none" : "";
-  $("wishBtn").style.display = wish || stats ? "none" : "";
+  $("wishBtn").style.display = "none";
   document.querySelector(".fabs").style.display = selectMode ? "none" : "";
   for (const id of ["scanBtn", "addBtn"]) $(id).style.display = stats ? "none" : "";
   $("filterBtn").style.display = wish ? "none" : "";
@@ -1019,8 +1052,18 @@ function refreshAll() {
   renderSelBar();
   renderMenu();
 }
-function setMode(m) {
+// Byte av vy via navigeringsraden. Önskelista och Statistik läggs i webbläsarens historik, så att
+// bakåtknappen (Android) tar en tillbaka till Böcker.
+function setMode(m, fromPop = false) {
   if (m !== "library") exitSelect(false);
+  if (!fromPop) {
+    const inHist = history.state && history.state.bibMode;
+    try {
+      if (m === "library") { if (inHist) history.back(); }
+      else if (inHist) history.replaceState({ bibMode: m }, "");
+      else history.pushState({ bibMode: m }, "");
+    } catch (e) {}
+  }
   mode = m;
   if (m === "wish") { wishKind = "Skönlitteratur"; giftOnly = false; }
   $("list").scrollTop = 0;
@@ -1040,7 +1083,7 @@ function renderMenu() {
       ? ["Fäll ihop alla författare", () => { set.clear(); renderList(); renderMenu(); }]
       : ["Fäll ut alla författare", () => { keys.forEach((k) => set.add(k)); renderList(); renderMenu(); }];
   };
-  if (mode === "stats") items = [["Tillbaka till biblioteket", () => setMode("library")], ["Inställningar …", settingsDialog]];
+  if (mode === "stats") items = [["Inställningar …", settingsDialog]];
   else if (wish) items = [
     ["Dela önskelistan som text", shareWishes],
     [`Dela presenttips (${wishes.filter((w) => w.gift).length})`, () => shareWishes(true)],
@@ -1051,7 +1094,6 @@ function renderMenu() {
   else {
     items = [
       ["Vad ska jag läsa?", randomBook],
-      ["Statistik", () => setMode("stats")],
       ["Markera flera", enterSelect],
       ["Dela listan som text", shareLibrary],
       [`Sortera: ${SORTS.find((x) => x[0] === sortMode)[1]}`, chooseSort],
@@ -1068,6 +1110,20 @@ function renderMenu() {
   }
 }
 // Samlingsdialoger för menyn: en lista med stora knappar (lättare att träffa än undermenyer på telefon).
+// Startvyn sparas bara på den här telefonen, så var och en kan ha sin egen.
+function startViewDialog() {
+  const sv = loadStartView(), now = currentView();
+  const entries = [
+    [`Spara nuvarande filter som startvy (${viewSummary(now)})`, () => {
+      try { localStorage.setItem(START_KEY, JSON.stringify(now)); snackbar("Startvyn sparad på den här telefonen"); } catch (e) { snackbar("Kunde inte spara startvyn"); }
+    }],
+  ];
+  if (sv.own) entries.push([`Återställ till grundinställning (${viewSummary(DEFAULT_VIEW)})`, () => {
+    try { localStorage.removeItem(START_KEY); } catch (e) {}
+    snackbar("Startvyn återställd till grundinställningen");
+  }]);
+  listDialog("Startvy", entries, `Appen öppnar med: ${viewSummary(sv)}${sv.own ? "" : " (grundinställning)"}. Startvyn gäller bara den här telefonen. ”Rensa filter” går tillbaka till den.`);
+}
 function listDialog(title, entries, note) {
   const body = document.createElement("div");
   if (note) { const p = document.createElement("p"); p.className = "muted small"; p.textContent = note; body.appendChild(p); }
@@ -1102,6 +1158,7 @@ function toolsDialog() {
 function settingsDialog() {
   const entries = [
     [`Läsare på den här enheten: ${currentReader() || "inte vald"}`, () => askReader(() => refreshAll())],
+    [`Startvy: ${viewSummary(loadStartView())}${loadStartView().own ? "" : " (grundinställning)"}`, startViewDialog],
     ["Tema", chooseTheme],
   ];
   if (user) entries.push([`Logga ut (${user.email})`, () => signOut(auth)]);
@@ -2318,6 +2375,11 @@ function deleteWishes(list, text) {
 }
 
 $("backBtn").onclick = () => setMode("library");
+document.querySelectorAll("#bottomNav button").forEach((b) => { b.onclick = () => { if (mode !== b.dataset.mode) setMode(b.dataset.mode); else $("list").scrollTop = 0; }; });
+window.addEventListener("popstate", () => {
+  const m = (history.state && history.state.bibMode) || "library";
+  if (m !== mode) setMode(m, true);
+});
 $("wishBtn").onclick = () => setMode(mode === "wish" ? "library" : "wish");
 
 function addTipsButton(header, author) {
@@ -3602,13 +3664,18 @@ $("filterBtn").onclick = openFilters;
 // Olästa/Lästa: välj vems läsning som gäller (vem som helst, David eller Felicia).
 function setStatus(s, reader) {
   statusFilter = s; statusReader = s === "all" ? null : reader;
+  syncStatusUI();
+  renderList();
+}
+function syncStatusUI() {
+  const s = statusFilter;
   $("statusGroup").querySelectorAll("button").forEach((x) => {
     x.classList.toggle("on", x.dataset.s === s);
     const base = x.dataset.s === "read" ? "Lästa" : x.dataset.s === "unread" ? "Olästa" : x.dataset.s === "partial" ? "Delvis" : "Alla";
     x.textContent = base + (x.dataset.s === s && statusReader ? " · " + statusReader : "");
   });
-  renderList();
 }
+syncStatusUI();
 $("statusGroup").querySelectorAll("button").forEach((b) => {
   b.onclick = () => {
     const s = b.dataset.s;

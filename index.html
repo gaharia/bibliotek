@@ -110,7 +110,7 @@
   .header .whole-btn.on { color: var(--green); opacity: 1; }
   .empty { padding: 32px; text-align: center; font-size: 16px; line-height: 1.5; color: var(--on-surface); white-space: pre-line; }
   .empty .demo { margin-top: 16px; }
-  .fabs { position: absolute; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); transition: bottom .2s; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .fabs { position: absolute; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); transition: bottom .2s; display: flex; flex-direction: column; align-items: center; gap: 12px; }
   .fab { border: 0; cursor: pointer; display: grid; place-items: center; box-shadow: 0 3px 6px rgba(0,0,0,.25); }
   .fab svg { fill: #fff; width: 24px; height: 24px; }
   .fab.big { width: 56px; height: 56px; border-radius: 16px; background: var(--primary-container); }
@@ -151,7 +151,7 @@
   .progress { display: flex; align-items: center; gap: 20px; padding: 24px; font-size: 14px; color: var(--on-surface); }
   .spinner { width: 40px; height: 40px; border: 4px solid var(--primary-container); border-top-color: var(--primary); border-radius: 50%; animation: spin 1s linear infinite; flex-shrink: 0; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .snackbar { position: absolute; left: 12px; right: 88px; bottom: 16px; background: #313033; color: #F4EFF4; border-radius: 4px; padding: 6px 8px 6px 16px; display: flex; align-items: center; min-height: 48px; font-size: 14px; z-index: 25; box-shadow: 0 3px 8px rgba(0,0,0,.3); }
+  .snackbar { position: absolute; left: 12px; right: 88px; bottom: calc(80px + env(safe-area-inset-bottom)); background: #313033; color: #F4EFF4; border-radius: 4px; padding: 6px 8px 6px 16px; display: flex; align-items: center; min-height: 48px; font-size: 14px; z-index: 25; box-shadow: 0 3px 8px rgba(0,0,0,.3); }
   .snackbar span { flex: 1; }
   .snackbar button { border: 0; background: none; color: #D0BCFF; font: inherit; font-weight: 500; font-size: 14px; padding: 10px 12px; cursor: pointer; }
   .bgjob { margin: 4px 16px 6px; align-self: flex-start; max-width: calc(100% - 32px); display: flex; align-items: center; gap: 10px; background: var(--surface, #fff); color: var(--on-surface, #222); border: 1px solid rgba(128,128,128,.35); box-shadow: 0 2px 8px rgba(0,0,0,.2); padding: 6px 8px 6px 12px; border-radius: 18px; font-size: 13px; z-index: 25; width: fit-content; }
@@ -159,7 +159,7 @@
   .bgjob button { border: 0; background: transparent; color: inherit; font-size: 14px; cursor: pointer; padding: 2px 6px; }
   .toast { position: absolute; left: 12px; right: 88px; bottom: 80px; margin-inline: auto; width: fit-content; background: rgba(50,50,50,.92); color: #fff; padding: 10px 16px; border-radius: 20px; font-size: 14px; z-index: 40; max-width: 85%; text-align: center; line-height: 1.35; }
   .note { font-size: 12px; color: #7A5C00; background: #FFF4D6; border-radius: 8px; padding: 8px 10px; margin-top: 12px; line-height: 1.4; white-space: normal; }
-  .phone.snack .fabs { bottom: 76px; }
+  .phone.snack .fabs { bottom: calc(144px + env(safe-area-inset-bottom)); }
   input[type=file] { display: none; }
 
   .sync { color: var(--on-variant); font-weight: 400; }
@@ -200,6 +200,19 @@
 
   .toolrow { display: flex; align-items: center; gap: 8px; margin: 8px 16px 0; flex-wrap: wrap; }
   .toolrow .segmented { margin: 0; }
+  /* Etiketter för filterraderna (Läst / Typ) */
+  .flab { font-size: 12px; color: var(--on-variant); width: 30px; flex-shrink: 0; }
+  .chips .flab { align-self: center; }
+  .toolrow .segmented button { height: 32px; padding: 0 12px; font-size: 13px; }
+  /* Navigeringsrad längst ner */
+  .bottomnav { display: flex; flex-shrink: 0; background: var(--appbar); padding: 6px 0 calc(8px + env(safe-area-inset-bottom)); }
+  .bottomnav button { flex: 1; border: 0; background: none; color: rgba(255,255,255,.72); font: inherit; font-size: 12px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; padding: 0; }
+  .bottomnav .nv-ic { position: relative; width: 56px; height: 30px; border-radius: 15px; display: grid; place-items: center; }
+  .bottomnav svg { width: 22px; height: 22px; fill: currentColor; }
+  .bottomnav button.on { color: #fff; font-weight: 600; }
+  .bottomnav button.on .nv-ic { background: rgba(255,255,255,.18); }
+  .nv-badge { position: absolute; top: -2px; right: 6px; min-width: 18px; height: 16px; border-radius: 8px; background: #C8553D; color: #fff; font-size: 10px; font-weight: 600; line-height: 16px; padding: 0 4px; text-align: center; }
+  .nv-badge:empty { display: none; }
   .wish-btn { margin-left: auto; height: 36px; border: 1px solid var(--outline); border-radius: 18px; background: none; color: var(--on-surface); font: inherit; font-size: 14px; font-weight: 500; padding: 0 14px 0 10px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
   .wish-btn svg { width: 18px; height: 18px; fill: var(--secondary); }
   .wish-btn.on { background: var(--primary-container); border-color: transparent; }
@@ -434,6 +447,7 @@
   </div>
 
   <div class="toolrow">
+  <span class="flab" id="statusLab">Läst</span>
   <div class="segmented" id="statusGroup">
     <button data-s="all" class="on">Alla</button>
     <button data-s="unread">Olästa</button>
@@ -441,7 +455,7 @@
     <button data-s="read">Lästa</button>
   </div>
   <div class="segmented" id="wishKindGroup" style="display:none"></div>
-  <button class="wish-btn" id="wishBtn" aria-label="Visa önskelistan"><svg viewBox="0 0 24 24"><path d="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z"/></svg><span>Önskelista</span></button>
+  <button class="wish-btn" id="wishBtn" aria-label="Visa önskelistan" hidden><svg viewBox="0 0 24 24"><path d="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z"/></svg><span>Önskelista</span></button>
   </div>
 
   <div class="chips" id="chips"></div>
@@ -455,6 +469,13 @@
     <button class="fab big" id="addBtn" aria-label="Lägg till bok"><svg viewBox="0 0 24 24"><path d="M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button>
     <button class="fab filter" id="filterBtn" aria-label="Filter: språk, ursprung och taggar"><svg viewBox="0 0 24 24"><path d="M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z"/></svg><span class="badge" id="filterBadge" style="display:none"></span></button>
   </div>
+
+  <!-- Navigering längst ner: Böcker / Önskelista / Statistik -->
+  <nav class="bottomnav" id="bottomNav" aria-label="Vyer">
+    <button data-mode="library" class="on"><span class="nv-ic"><svg viewBox="0 0 24 24"><path d="M4 4h2v16H4zM8 4h3v16H8zM13 5.2l1.9-.6 4.8 15.2-1.9.6z"/></svg></span>Böcker</button>
+    <button data-mode="wish"><span class="nv-ic"><svg viewBox="0 0 24 24"><path d="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z"/></svg><b class="nv-badge" id="wishCount"></b></span>Önskelista</button>
+    <button data-mode="stats"><span class="nv-ic"><svg viewBox="0 0 24 24"><path d="M4 20V10h4v10zm6 0V4h4v16zm6 0v-7h4v7z"/></svg></span>Statistik</button>
+  </nav>
 
   <div class="scanner" id="scanner" hidden>
     <video id="scanVideo" playsinline muted></video>
