@@ -277,7 +277,9 @@ function listenWishes() {
 }
 // Önskelistan har två delar: Skönlitteratur och Sakprosa. Äldre önskningar utan del räknas som Skönlitteratur.
 const WISH_KINDS = ["Skönlitteratur", "Sakprosa"];
-let wishKind = "Skönlitteratur";
+let wishKind = "Alla"; // "Alla" eller en av WISH_KINDS; "Alla" är förvald när önskelistan öppnas
+const inWishKind = (w) => wishKind === "Alla" || w.kind === wishKind;
+const newWishKind = () => (wishKind === "Alla" ? "Skönlitteratur" : wishKind); // sort för nya önskningar
 const kindFromTags = (tags) => ((tags || []).some((t) => normName(t) === "sakprosa") ? "Sakprosa" : "Skönlitteratur");
 function wishFromDoc(id, d) {
   return { id, author: String(d.author || ""), title: String(d.title || ""), note: String(d.note || ""), added: Number(d.added) || 0,
@@ -726,6 +728,7 @@ function renderChips() {
   // Rad 3: metataggar
   const el = $("chips");
   el.style.display = books.length ? "flex" : "none";
+  el.classList.add("labeled");
   el.innerHTML = `<span class="flab">Typ</span>`;
   const chip = (label, on, onclick, cls = "") => {
     const c = document.createElement("button");
@@ -783,12 +786,14 @@ function renderChips() {
     r.onclick = clearFilters;
     act.appendChild(r);
   }
+  filterCount = active.length;
   const badge = $("filterBadge");
   badge.textContent = active.length || "";
   badge.style.display = active.length ? "" : "none";
   $("filterBtn").classList.toggle("on", active.length > 0);
 }
 
+let filterCount = 0; // antal aktiva val i filterpanelen (märket på filterikonen)
 // Rensa: tillbaka till startvyn (den egna om en sådan är sparad) och inga filter från filterpanelen.
 function clearFilters() {
   selectedOrigins.clear(); selectedTags.clear(); excludedOrigins.clear(); excludedTags.clear();
@@ -1017,7 +1022,7 @@ function renderList() {
   if (!books.length) {
     const e = document.createElement("div");
     e.className = "empty";
-    e.textContent = "Inga böcker ännu.\n\nImportera en Excelfil via menyn (⋮), skanna en streckkod eller lägg till en bok med +.";
+    e.textContent = "Inga böcker ännu.\n\nImportera en Excelfil via menyn (⋮) eller tryck på Lägg till för att skanna en streckkod (håll in för att skriva in).";
     list.appendChild(e);
   }
   list.scrollTop = scroll;
@@ -1042,11 +1047,12 @@ function refreshAll() {
   $("backBtn").hidden = true;
   // Statistiken är en egen vy utan sök, filter och knappar.
   // Statistiken har filter (kategori, läst-status, filterknappen) men ingen sökruta och inga lägg till-knappar.
-  for (const id of ["searchWrap", "count"]) $(id).style.display = stats ? "none" : "";
+  $("searchWrap").style.display = stats ? "none" : "";
+  document.querySelector(".countrow").style.display = stats ? "none" : "";
   $("wishBtn").style.display = "none";
-  document.querySelector(".fabs").style.display = selectMode ? "none" : "";
-  for (const id of ["scanBtn", "addBtn"]) $(id).style.display = stats ? "none" : "";
+  $("addMain").style.display = selectMode ? "none" : "";
   $("filterBtn").style.display = wish ? "none" : "";
+  $("searchWrap").classList.toggle("nofilt", wish);
   if (wish) { renderWishChips(); $("activeFilters").style.display = "none"; } else renderChips();
   renderList();
   renderSelBar();
@@ -1065,7 +1071,7 @@ function setMode(m, fromPop = false) {
     } catch (e) {}
   }
   mode = m;
-  if (m === "wish") { wishKind = "Skönlitteratur"; giftOnly = false; }
+  if (m === "wish") { wishKind = "Alla"; giftOnly = false; }
   $("list").scrollTop = 0;
   refreshAll();
 }
@@ -1078,7 +1084,7 @@ function renderMenu() {
   // Fäll ut/ihop: en rad som växlar. Är någon författare utfälld står det "Fäll ihop alla".
   const foldItem = () => {
     const set = wish ? expandedWish : expanded;
-    const keys = new Set(wish ? wishes.filter((w) => w.kind === wishKind).map(groupKey) : books.flatMap((b) => authorGroups(b).map((g) => g.key)));
+    const keys = new Set(wish ? wishes.filter(inWishKind).map(groupKey) : books.flatMap((b) => authorGroups(b).map((g) => g.key)));
     return keys.size && [...keys].every((k) => set.has(k))
       ? ["Fäll ihop alla författare", () => { set.clear(); renderList(); renderMenu(); }]
       : ["Fäll ut alla författare", () => { keys.forEach((k) => set.add(k)); renderList(); renderMenu(); }];
@@ -1755,7 +1761,20 @@ function finalDeleteAll(backedUp) {
   setTimeout(() => inp.focus(), 100);
 }
 
-$("addBtn").onclick = () => (mode === "wish" ? editWish(null) : editBook(null));
+// Lägg till-knappen bredvid antalet: kort tryck öppnar skannern, långt tryck samma vy i läget Skriv in.
+{
+  const btn = $("addMain");
+  let timer = null, long = false;
+  const clear = () => { clearTimeout(timer); timer = null; };
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.button > 0) return;
+    long = false; clear();
+    timer = setTimeout(() => { timer = null; long = true; if (navigator.vibrate) navigator.vibrate(30); startScan("write"); }, 500);
+  });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) btn.addEventListener(ev, clear);
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  btn.onclick = (e) => { clear(); if (long) { long = false; e.preventDefault(); return; } startScan("add"); };
+}
 
 // ---------- Streckkod ----------
 // Kameraskanning: Android använder webbläsarens egen läsare, iPhone (och datorer utan sådan) ZXing från barcode.js.
@@ -1763,13 +1782,28 @@ $("addBtn").onclick = () => (mode === "wish" ? editWish(null) : editBook(null));
 let scanStream = null;
 let scanning = false;
 let scanCheck = false; // "Har vi den?": bara kolla, lägg inte till
-
-function setScanMode(check) {
-  scanCheck = check;
-  $("scanHint").textContent = scanCheck ? "Har vi den? Rikta kameran mot streckkoden" : "Rikta kameran mot bokens streckkod";
-  for (const b of document.querySelectorAll("#scanTabs button")) b.classList.toggle("on", (b.dataset.m === "check") === scanCheck);
+// Skannervyns tre lägen: "add" (Skanna), "write" (Skriv in) och "check" (Har vi den?). Byte av läge stänger inte vyn.
+let scanMode = "add";
+let camProblem = ""; // varför kameran inte går att använda (visas i Skriv in)
+function setScanMode(m) {
+  if (m === true) m = "check"; else if (m === false || !m) m = "add";
+  scanMode = m;
+  scanCheck = m === "check";
+  for (const b of document.querySelectorAll("#scanTabs button")) b.classList.toggle("on", b.dataset.m === m);
+  // ISBN-rutan visas i Skriv in, och i de andra lägena när kameran inte går att använda.
+  const write = m === "write" || !!camProblem;
+  $("scanWrite").hidden = !write;
+  $("scanner").classList.toggle("writing", write);
+  $("scanNote").hidden = !camProblem;
+  $("scanNote").textContent = camProblem;
+  $("scanGo").textContent = m === "check" ? "Har vi den?" : "Sök";
+  $("scanNoIsbn").hidden = m === "check";
+  $("scanHint").textContent = write ? (m === "check" ? "Skriv ISBN för att se om ni har boken" : "Skriv ISBN – författare och titel hämtas")
+    : m === "check" ? "Har vi den? Rikta kameran mot streckkoden" : "Rikta kameran mot bokens streckkod";
+  if (write && !$("scanner").hidden) setTimeout(() => $("scanIsbn").focus(), 50);
+  if (!write && !$("scanner").hidden && !scanStream) startCamera();
 }
-for (const b of document.querySelectorAll("#scanTabs button")) b.onclick = () => setScanMode(b.dataset.m === "check");
+for (const b of document.querySelectorAll("#scanTabs button")) b.onclick = () => setScanMode(b.dataset.m);
 // Streckkodsläsare: webbläsarens egen (Chrome på Android) om den kan läsa EAN-13, annars ZXing (WebAssembly) som ligger
 // i appen själv – iPhone/Safari saknar BarcodeDetector. Laddas bara när den behövs.
 const SCAN_FORMATS = ["ean_13", "ean_8", "upc_a"];
@@ -1789,33 +1823,44 @@ async function makeDetector() {
   }
   return zxingDetector;
 }
-async function startScan(check = false) {
-  setScanMode(check === true);
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    manualIsbn("Den här webbläsaren kan inte använda kameran. Skriv in ISBN-numret, så hämtas författare och titel.");
-    return;
-  }
+// Öppnar skannervyn i valt läge ("add", "write" eller "check"; true/false betyder Har vi den?/Skanna).
+function startScan(m = "add", note = "") {
+  camProblem = "";
+  $("scanIsbn").value = "";
+  $("scanner").hidden = false;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) camProblem = "Den här webbläsaren kan inte använda kameran. Skriv in ISBN-numret, så hämtas författare och titel.";
+  if (note) camProblem = note;
+  setScanMode(camProblem && (m === "add" || m === false) ? "write" : m);
+}
+let camStarting = false;
+async function startCamera() {
+  if (scanStream || camStarting || camProblem) return;
+  camStarting = true;
   let detector;
   try {
     // Kameran startas först (direkt efter trycket), läsaren laddas samtidigt.
     const cam = navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
     [scanStream, detector] = await Promise.all([cam, makeDetector()]);
   } catch (err) {
-    stopScan();
-    manualIsbn("Skannern kunde inte startas (" + (err && err.message ? err.message : err) + "). Skriv in ISBN i stället.");
+    camStarting = false;
+    if (scanStream) { scanStream.getTracks().forEach((t) => t.stop()); scanStream = null; }
+    if ($("scanner").hidden) return;
+    camProblem = "Kameran kunde inte startas (" + (err && err.message ? err.message : err) + "). Skriv in ISBN i stället.";
+    setScanMode(scanMode === "add" ? "write" : scanMode);
     return;
   }
+  camStarting = false;
+  if ($("scanner").hidden) { scanStream.getTracks().forEach((t) => t.stop()); scanStream = null; return; }
   const video = $("scanVideo");
   video.srcObject = scanStream;
-  $("scanner").hidden = false;
   try { await video.play(); } catch (e) {}
   scanning = true;
   const tick = async () => {
     if (!scanning) return;
     try {
-      if (video.readyState >= 2) {
+      if (scanMode !== "write" && video.readyState >= 2) {
         const codes = await detector.detect(video);
-        if (codes.length && scanning) {
+        if (codes.length && scanning && scanMode !== "write") {
           const raw = codes[0].rawValue;
           if (navigator.vibrate) navigator.vibrate(60);
           stopScan();
@@ -1833,36 +1878,27 @@ function stopScan() {
   if (scanStream) { scanStream.getTracks().forEach((t) => t.stop()); scanStream = null; }
   $("scanVideo").srcObject = null;
   $("scanner").hidden = true;
+  $("scanIsbn").blur();
 }
 $("scanClose").onclick = stopScan;
-$("scanManual").onclick = () => { stopScan(); manualIsbn(); };
-$("scanBtn").onclick = () => startScan(false);
-
-function manualIsbn(note) {
-  const body = document.createElement("div");
-  if (note) { const n = document.createElement("div"); n.className = "note"; n.style.marginTop = "0"; n.textContent = note; body.appendChild(n); }
-  // Samma val som i kameravyn: lägga till eller bara kolla om vi har boken.
-  const tabs = document.createElement("div");
-  tabs.className = "seg scan-seg";
-  tabs.innerHTML = `<button data-m="add">Lägg till</button><button data-m="check">Har vi den?</button>`;
-  const drawTabs = () => tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", (b.dataset.m === "check") === scanCheck));
-  tabs.querySelectorAll("button").forEach((b) => (b.onclick = () => { setScanMode(b.dataset.m === "check"); drawTabs(); }));
-  drawTabs();
-  body.appendChild(tabs);
-  const f = field("ISBN", "", 'inputmode="numeric"');
-  body.appendChild(f);
-  const inp = f.querySelector("input");
-  const go = () => onBarcode(inp.value);
-  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { d.close(); go(); } });
-  const d = dialog({ title: "Skriv ISBN", body, buttons: [{ label: "Avbryt" }, { label: "Sök", action: go }] });
-  setTimeout(() => inp.focus(), 50);
+{
+  const go = () => {
+    const v = $("scanIsbn").value.trim();
+    if (!v) { $("scanIsbn").focus(); return; }
+    stopScan(); onBarcode(v);
+  };
+  $("scanGo").onclick = go;
+  $("scanIsbn").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+  $("scanNoIsbn").onclick = () => { stopScan(); mode === "wish" ? editWish(null) : editBook(null); };
 }
+// Äldre anrop: öppna skannervyn direkt i Skriv in.
+function manualIsbn(note) { startScan("write", note || ""); }
 
 function onBarcode(raw) {
   const isbn = normalizeIsbn(raw);
   if (!isValidIsbn(isbn)) {
     dialog({ body: `Streckkoden ${raw} ser inte ut att vara ett ISBN. Bokens ISBN-streckkod börjar oftast med 978 eller 979.`, buttons: [
-      { label: "Avbryt" }, { label: "Försök igen", action: () => startScan(scanCheck) }
+      { label: "Avbryt" }, { label: "Försök igen", action: () => startScan(scanMode) }
     ] });
     return;
   }
@@ -2359,7 +2395,7 @@ const ownsAuthor = (author, names = []) => books.some((b) => !isAnthology(b) && 
 const wishFor = (author, title) => wishes.find((w) => w.title && sameTitle(w.title, title) && (!author || sameAuthor(w.author, author)));
 const authorWish = (author) => wishes.find((w) => !w.title && sameAuthor(w.author, author));
 
-function addWish({ author, title = "", note = "", kind = wishKind, isbn = "", gift = false }) {
+function addWish({ author, title = "", note = "", kind = newWishKind(), isbn = "", gift = false }) {
   if (title ? wishFor(author, title) : authorWish(author)) { toast("Finns redan på önskelistan"); return false; }
   expandedWish.add(groupKey({ author })); // visa den nya önskningen direkt
   addWishDoc({ author, title, note, kind, isbn, gift, added: Date.now() });
@@ -2393,21 +2429,22 @@ function addTipsButton(header, author) {
   header.appendChild(b);
 }
 
-// Välj del av önskelistan: Skönlitteratur eller Sakprosa (en åt gången).
+// Välj del av önskelistan: Alla (förvald), Skönlitteratur eller Sakprosa.
 // Visas i stället för Alla/Olästa/Lästa när önskelistan är öppen, så att den inte tar en egen rad.
 function renderWishChips() {
   const el = $("wishKindGroup");
   el.innerHTML = "";
-  for (const k of WISH_KINDS) {
+  for (const k of ["Alla", ...WISH_KINDS]) {
     const c = document.createElement("button");
     if (wishKind === k) c.className = "on";
-    c.innerHTML = `${esc(k)} <small>${wishes.filter((w) => w.kind === k).length}</small>`;
+    c.innerHTML = `${esc(k)} <small>${k === "Alla" ? wishes.length : wishes.filter((w) => w.kind === k).length}</small>`;
     c.onclick = () => { wishKind = k; $("list").scrollTop = 0; renderWishChips(); renderList(); };
     el.appendChild(c);
   }
   // Presenttips: visa bara de markerade (i aktuell del).
   const ch = $("chips");
-  const n = wishes.filter((w) => w.gift && w.kind === wishKind).length;
+  const n = wishes.filter((w) => w.gift && inWishKind(w)).length;
+  ch.classList.remove("labeled");
   ch.style.display = wishes.some((w) => w.gift) || giftOnly ? "flex" : "none";
   ch.innerHTML = "";
   const g = document.createElement("button");
@@ -2422,7 +2459,7 @@ const wishMatches = (w, q) => (!giftOnly || w.gift) && queryMatch(q, (t) => [w.a
 const wishSort = (a, b) => collator.compare(authorSortKey(a), authorSortKey(b)) || (a.title ? 1 : 0) - (b.title ? 1 : 0) || collator.compare(a.title, b.title);
 function renderWishList() {
   const q = query.toLowerCase();
-  const inKind = wishes.filter((w) => w.kind === wishKind);
+  const inKind = wishes.filter(inWishKind);
   const filtered = inKind.filter((w) => wishMatches(w, q));
   const list = $("list");
   const scroll = list.scrollTop;
@@ -2444,7 +2481,7 @@ function renderWishList() {
       `<button class="icon-btn whole-btn${whole ? " on" : ""}" aria-label="${whole ? "Ta bort intresse för hela författarskapet" : "Intresserad av hela författarskapet"}" title="${whole ? "Ta bort intresse för hela författarskapet" : "Intresserad av hela författarskapet"}">${whole ? ICON_READ : ICON_UNREAD}</button>` +
       `<button class="icon-btn add-title" aria-label="Lägg till en titel av ${esc(author)}" title="Lägg till en titel av författaren">${ICON_PLUS}</button>`;
     h.querySelector(".whole-btn").onclick = (e) => { e.stopPropagation(); toggleWholeAuthor(author); };
-    h.querySelector(".add-title").onclick = (e) => { e.stopPropagation(); editWish(null, { author, kind: wishKind }); };
+    h.querySelector(".add-title").onclick = (e) => { e.stopPropagation(); editWish(null, { author, kind: newWishKind() }); };
     addTipsButton(h, author);
     h.onclick = () => { if (query || giftOnly) return; expandedWish.has(k) ? expandedWish.delete(k) : expandedWish.add(k); renderList(); };
     list.appendChild(h);
@@ -2459,28 +2496,29 @@ function renderWishList() {
     del.querySelector("button").onclick = (e) => {
       e.stopPropagation();
       const go = () => deleteWishes(all, `${displayAuthor(author)} borttagen från önskelistan (${all.length})`);
-      dialog({ body: `Ta bort ${displayAuthor(author)} och alla ${all.length} önskningar under ${wishKind.toLowerCase()}?`, buttons: [{ label: "Avbryt" }, { label: "Ta bort", action: go }] });
+      dialog({ body: `Ta bort ${displayAuthor(author)} och alla ${all.length} önskningar ${wishKind === "Alla" ? "(både skönlitteratur och sakprosa)" : "under " + wishKind.toLowerCase()}?`, buttons: [{ label: "Avbryt" }, { label: "Ta bort", action: go }] });
     };
     list.appendChild(del);
   }
   if (!filtered.length) {
     const e = document.createElement("div");
     e.className = "empty";
-    e.textContent = giftOnly ? `Inga presenttips under ${wishKind.toLowerCase()}.\n\nMarkera en önskning som presenttips genom att trycka på den.` :
-      (wishes.length ? (q ? "Inga träffar." : `Inget under ${wishKind} ännu.`) : "Önskelistan är tom.") + (q ? "" : "\n\nLägg till en titel eller en författare du är nyfiken på med +, importera en Excelfil via menyn (⋮), eller tryck på glödlampan vid en författare för att få tips.");
+    const where = wishKind === "Alla" ? "" : ` under ${wishKind.toLowerCase()}`;
+    e.textContent = giftOnly ? `Inga presenttips${where}.\n\nMarkera en önskning som presenttips genom att trycka på den.` :
+      (wishes.length ? (q ? "Inga träffar." : `Inget${where} ännu.`) : "Önskelistan är tom.") + (q ? "" : "\n\nLägg till en titel eller en författare du är nyfiken på med Lägg till, importera en Excelfil via menyn (⋮), eller tryck på glödlampan vid en författare för att få tips.");
     list.appendChild(e);
   }
   list.scrollTop = scroll;
-  $("count").innerHTML = `${filtered.length} på önskelistan (${wishKind.toLowerCase()}${giftOnly ? ", presenttips" : ""})` + (syncState ? ` <span class="sync">· ${esc(syncState)}</span>` : "");
+  $("count").innerHTML = `${filtered.length} på önskelistan${wishKind === "Alla" ? (giftOnly ? " (presenttips)" : "") : ` (${wishKind.toLowerCase()}${giftOnly ? ", presenttips" : ""})`}` + (syncState ? ` <span class="sync">· ${esc(syncState)}</span>` : "");
 }
 
 // Bocken vid "författarskapet": lägg till eller ta bort en önskning om hela författarskapet (i aktuell del).
 function toggleWholeAuthor(author) {
-  const ex = wishes.find((w) => !w.title && w.kind === wishKind && sameAuthor(w.author, author));
+  const ex = wishes.find((w) => !w.title && inWishKind(w) && sameAuthor(w.author, author));
   if (ex) {
     deleteWishes([ex], `Hela författarskapet borttaget för ${displayAuthor(author)}`);
   } else {
-    addWishDoc({ author, title: "", kind: wishKind, added: Date.now() });
+    addWishDoc({ author, title: "", kind: newWishKind(), added: Date.now() });
   }
 }
 function wishRow(w) {
@@ -2509,7 +2547,7 @@ function editWish(w, prefill = null) {
   const fA = field("Författare", w ? w.author : (prefill?.author || ""));
   const fT = field("Titel (tom = hela författarskapet)", w ? w.title : (prefill?.title || ""));
   const fN = field("Anteckning (valfritt)", w ? w.note : (prefill?.note || ""), 'maxlength="1000"');
-  let kind = w ? w.kind : (prefill?.kind || wishKind);
+  let kind = w ? w.kind : (prefill?.kind || newWishKind());
   const kRow = document.createElement("div");
   kRow.className = "field origin-field";
   kRow.innerHTML = `<label>Del av önskelistan</label><div class="sugg"></div>`;
@@ -2559,7 +2597,7 @@ function editWish(w, prefill = null) {
         if (w) {
           if (!wishById(w.id)) { toast("Önskningen har tagits bort på en annan enhet"); return; }
           updateWishDoc(w.id, { author, title, note, kind, gift });
-          if (kind !== wishKind) toast(`Flyttad till ${kind}`);
+          if (wishKind !== "Alla" && kind !== wishKind) toast(`Flyttad till ${kind}`);
           return;
         }
         if (title && ownsTitle(author, title)) {
@@ -2675,7 +2713,7 @@ function showTips(author, refresh = false) {
   let non = mine.filter((b) => b.tags.includes("Sakprosa")).length;
   if (!mine.length) { const ws = wishes.filter((w) => sameAuthor(w.author, author)); fic = ws.filter((w) => w.kind === "Skönlitteratur").length; non = ws.length - fic; }
   const kind = fic && !non ? "fiction" : non && !fic ? "nonfiction" : fic > 2 * non ? "fiction" : non > 2 * fic ? "nonfiction" : "any";
-  const tipKind = () => kind === "nonfiction" ? "Sakprosa" : kind === "fiction" ? "Skönlitteratur" : (mode === "wish" ? wishKind : "Skönlitteratur");
+  const tipKind = () => kind === "nonfiction" ? "Sakprosa" : kind === "fiction" ? "Skönlitteratur" : (mode === "wish" ? newWishKind() : "Skönlitteratur");
   const body = document.createElement("div");
   body.className = "tips";
   // Överst: porträtt, levnadsår och några meningar från Wikipedia, sedan kön och priser (för författare i biblioteket).
@@ -2948,9 +2986,9 @@ function shareLibrary() {
   shareText(head, head + "\n\n" + booksText(list));
 }
 function shareWishes(giftsOnly = false) {
-  const list = wishes.filter((w) => (giftsOnly ? w.gift : w.kind === wishKind && wishMatches(w, query.toLowerCase()))).sort(wishSort);
+  const list = wishes.filter((w) => (giftsOnly ? w.gift : inWishKind(w) && wishMatches(w, query.toLowerCase()))).sort(wishSort);
   if (!list.length) { toast(giftsOnly ? "Inga önskningar är markerade som presenttips" : "Inget att dela"); return; }
-  const head = giftsOnly ? "Presenttips – böcker jag gärna vill ha" : `Önskelista – ${wishKind.toLowerCase()}`;
+  const head = giftsOnly ? "Presenttips – böcker jag gärna vill ha" : (wishKind === "Alla" ? "Önskelista" : `Önskelista – ${wishKind.toLowerCase()}`);
   const out = [];
   let last = null;
   for (const w of list) {
@@ -3405,7 +3443,8 @@ function renderStats() {
   const card = (v, l) => `<div class="card"><div class="v">${v}</div><div class="l">${l}</div></div>`;
   const owned = books.filter((b) => !isBorrowed(b)).length;
   // Raden har alltid sin plats (tom när inget filter är valt), så att vyn inte hoppar när man filtrerar.
-  let html = `<p class="stats-scope">${n !== owned ? `Baserat på ${plural(n)} av ${owned} (filtrerat)` : "Alla böcker"}</p><div class="cards">${card(fmt(n), "böcker")}${card(fmt(pages), "sidor")}${card(pct(read, n) + " %", "lästa av någon")}${card(fmt(wishes.length), "på önskelistan")}</div>`;
+  const scopeRow = `<div class="scope-row"><p class="stats-scope">${n !== owned ? `Baserat på ${plural(n)} av ${owned} (filtrerat)` : "Alla böcker"}</p><button class="icon-btn${filterCount ? " on" : ""}" id="statsFilter" aria-label="Filter: språk, ursprung och taggar" title="Filter"><svg viewBox="0 0 24 24"><path d="M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z"/></svg>${filterCount ? `<span class="badge">${filterCount}</span>` : ""}</button></div>`;
+  let html = scopeRow + `<div class="cards">${card(fmt(n), "böcker")}${card(fmt(pages), "sidor")}${card(pct(read, n) + " %", "lästa av någon")}${card(fmt(wishes.length), "på önskelistan")}</div>`;
   // Varje stapelrad kan ha en åtgärd (4:e elementet): tryck för att se böckerna i en ny ruta.
   const acts = [];
   const act = (fn) => (fn ? ` data-act="${acts.push(fn) - 1}" role="button" tabindex="0"` : "");
@@ -3446,7 +3485,7 @@ function renderStats() {
   const borrowed = books.filter(isBorrowed).length;
   const partial = all.filter(isPartial), partialPages = partial.reduce((s, b) => s + b.pagesRead, 0);
   html += `<h3>Övrigt</h3><p class="muted">${plural(loans)} utlånade · ${series} bokserier · ${fmt(Math.round(pages / Math.max(1, all.filter((b) => b.pages).length)))} sidor i snitt${partial.length ? ` · ${plural(partial.length)} delvis lästa (${fmt(partialPages)} s.)` : ""}${borrowed ? ` · ${plural(borrowed)} inlånade (räknas inte)` : ""}</p>`;
-  box.innerHTML = n ? html : `<div class="empty">${books.length ? "Inga böcker matchar filtren." : "Inga böcker ännu."}</div>`;
+  box.innerHTML = n ? html : scopeRow + `<div class="empty">${books.length ? "Inga böcker matchar filtren." : "Inga böcker ännu."}</div>`;
   list.appendChild(box);
   const host = box.querySelector(".world-host");
   if (host) drawWorldMap(host, all);
@@ -3461,6 +3500,7 @@ function renderStats() {
     gBox.innerHTML = genderHtml(all);
     list.scrollTop = y;
   };
+  const sf = box.querySelector("#statsFilter"); if (sf) sf.onclick = openFilters;
   box.addEventListener("click", (e) => { const r = e.target.closest("[data-act]"); if (r) acts[Number(r.dataset.act)](); });
   box.addEventListener("keydown", (e) => { const r = e.target.closest("[data-act]"); if (r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); acts[Number(r.dataset.act)](); } });
   $("selBar").hidden = true;

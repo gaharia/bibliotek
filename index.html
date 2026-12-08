@@ -43,16 +43,24 @@
   .appbar .icon-btn:hover { background: rgba(255,255,255,.12); }
   .icon-btn svg { width: 24px; height: 24px; fill: currentColor; }
   .search { margin: 12px 16px 0; position: relative; }
-  .search input { width: 100%; height: 48px; border: 1px solid var(--outline); border-radius: 4px; padding: 0 40px 0 44px; font: inherit; font-size: 16px; background: transparent; outline: none; }
+  .search input { width: 100%; height: 48px; border: 1px solid var(--outline); border-radius: 4px; padding: 0 84px 0 44px; font: inherit; font-size: 16px; background: transparent; outline: none; }
   .search input:focus { border: 2px solid var(--primary); padding-left: 43px; }
   .search .s-icon { position: absolute; left: 12px; top: 12px; width: 24px; height: 24px; fill: var(--on-variant); }
-  .search .clear { position: absolute; right: 0; top: 0; color: var(--on-variant); display: none; }
+  .search .clear { position: absolute; right: 40px; top: 0; color: var(--on-variant); display: none; }
+  .search.nofilt .clear { right: 0; }
+  .search.nofilt input { padding-right: 40px; }
+  .search .filt { position: absolute; right: 0; top: 0; color: var(--on-variant); }
+  .search .filt.on { color: var(--primary); }
+  .filt .badge, .scope-row .badge { position: absolute; top: 6px; right: 4px; min-width: 16px; height: 16px; border-radius: 8px; background: #C8553D; color: #fff; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; padding: 0 4px; }
   .fab.filter { position: relative; width: 56px; height: 56px; border-radius: 16px; background: var(--primary); }
   .fab.filter svg { fill: var(--on-primary, #fff); width: 26px; height: 26px; }
   .fab.filter.on { box-shadow: 0 0 0 3px var(--secondary), 0 3px 6px rgba(0,0,0,.25); }
   .fab.filter .badge { position: absolute; top: -6px; right: -6px; background: #C8553D !important; color: #fff !important; min-width: 20px; height: 20px; border-radius: 10px; box-shadow: 0 0 0 2px var(--surface, #fff); background: var(--primary); color: var(--on-primary, #fff); font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; padding: 0 5px; }
-  .active-filters { padding-top: 0; flex-wrap: wrap; overflow: visible; }
-  #chips { flex-wrap: wrap; overflow: visible; gap: 6px; padding: 8px 16px 4px; }
+  .active-filters { padding: 6px 16px 0; flex-wrap: wrap; overflow: visible; }
+  /* Lika mellanrum (10 px) mellan sökrutan, Läst-raden, Typ-raden och raden med antal. Kategoriernas andra rad börjar under den första kategorin. */
+  #chips { flex-wrap: wrap; overflow: visible; gap: 6px; padding: 10px 16px 0; position: relative; }
+  #chips.labeled { padding-left: 54px; }
+  #chips > .flab { position: absolute; left: 16px; top: 10px; height: 30px; display: flex; align-items: center; }
   #chips .chip { height: 30px; padding: 0 10px; font-size: 13px; gap: 4px; }
   #chips .chip small { font-size: 11px; opacity: .7; font-weight: 400; }
   .chip.removable::before { content: none; }
@@ -85,8 +93,15 @@
   .chip { flex-shrink: 0; height: 32px; border: 1px solid var(--outline); border-radius: 8px; background: none; padding: 0 12px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; color: var(--on-variant); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .chip.on { background: var(--primary-container); border-color: transparent; color: var(--on-surface); }
   .chip.on::before { content: "✓"; }
-  .count { font-size: 12px; font-weight: 500; margin: 0 16px 4px; color: var(--on-surface); letter-spacing: .3px; }
-  .list { flex: 1; overflow-y: auto; padding-bottom: 200px; }
+  .countrow { display: flex; align-items: center; gap: 8px; margin: 10px 16px 6px; min-height: 28px; }
+  .count { flex: 1; min-width: 0; font-size: 12px; font-weight: 500; margin: 0; color: var(--on-surface); letter-spacing: .3px; }
+  .add-main { flex-shrink: 0; height: 28px; border: 0; border-radius: 14px; background: #C8553D; color: #fff; font: inherit; font-size: 13px; font-weight: 600; padding: 0 12px 0 8px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  .add-main svg { width: 18px; height: 18px; fill: #fff; }
+  .scope-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
+  .scope-row .stats-scope { flex: 1; margin: 0; }
+  .scope-row .icon-btn { position: relative; width: 36px; height: 36px; margin: -4px -8px -4px 0; color: var(--on-variant); }
+  .scope-row .icon-btn.on { color: var(--primary); }
+  .list { flex: 1; overflow-y: auto; padding-bottom: 24px; }
   .row { display: flex; align-items: center; min-height: 56px; padding: 6px 4px 6px 16px; cursor: pointer; }
   .row:hover, .header:hover { background: var(--hover); }
   .row.grouped { padding-left: 40px; }
@@ -172,9 +187,16 @@
   .login .btn-filled svg { width: 20px; height: 20px; }
   .scanner { position: absolute; inset: 0; background: #000; z-index: 45; display: flex; flex-direction: column; }
   .scanner video { flex: 1; width: 100%; object-fit: cover; min-height: 0; }
-  .scan-tabs { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; background: rgba(0,0,0,.55); border-radius: 20px; padding: 4px; z-index: 2; }
-  .scan-tabs button { border: 0; background: none; color: #fff; font: inherit; font-size: 14px; font-weight: 500; padding: 8px 16px; border-radius: 16px; cursor: pointer; }
-  .scan-tabs button.on { background: #A9C7E8; color: #0B1D2E; }
+  .scan-tabs { position: absolute; max-width: calc(100% - 24px); top: calc(16px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; background: rgba(0,0,0,.55); border-radius: 20px; padding: 4px; z-index: 2; }
+  .scan-tabs button { border: 0; background: none; color: #fff; font: inherit; font-size: 14px; font-weight: 500; padding: 8px 14px; border-radius: 16px; cursor: pointer; white-space: nowrap; }
+  .scan-tabs button.on { background: #C8553D; color: #fff; }
+  .scan-write { position: absolute; left: 16px; right: 16px; top: calc(72px + env(safe-area-inset-top)); background: var(--surface); color: var(--on-surface); border-radius: 16px; padding: 16px 16px 8px; z-index: 3; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+  .scan-write[hidden] { display: none; }
+  .scan-write .note { margin: 0 0 12px; }
+  .sw-actions { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+  .sw-actions .sp { flex: 1; }
+  .scanner.writing video { opacity: .25; }
+  .scanner.writing .scan-frame { display: none; }
   .scan-seg { display: flex; margin: 0 0 12px; border: 1px solid var(--outline); border-radius: 20px; overflow: hidden; }
   .scan-seg button { flex: 1; border: 0; background: none; color: var(--on-surface); font: inherit; font-size: 14px; font-weight: 500; padding: 8px; cursor: pointer; }
   .scan-seg button.on { background: var(--primary-container); }
@@ -198,7 +220,7 @@
   .scan-bar span { flex: 1; }
   .scan-bar button { border: 0; background: none; color: #A9C7E8; font: inherit; font-weight: 500; padding: 10px 12px; cursor: pointer; }
 
-  .toolrow { display: flex; align-items: center; gap: 8px; margin: 8px 16px 0; flex-wrap: wrap; }
+  .toolrow { display: flex; align-items: center; gap: 8px; margin: 10px 16px 0; flex-wrap: wrap; }
   .toolrow .segmented { margin: 0; }
   /* Etiketter för filterraderna (Läst / Typ) */
   .flab { font-size: 12px; color: var(--on-variant); width: 30px; flex-shrink: 0; }
@@ -321,7 +343,7 @@
   .log-m { font-size: 12px; color: var(--on-variant); }
   .log .progress.small { padding: 12px 0; gap: 12px; }
   .log .progress.small .spinner { width: 24px; height: 24px; border-width: 3px; }
-  .stats { padding: 8px 16px 24px; }
+  .stats { padding: 0 16px 24px; }
   .map-wrap { position: relative; border: 1px solid var(--divider); border-radius: 8px; overflow: hidden; background: var(--surface-2); aspect-ratio: 4000 / 2892; }
   .map-msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--on-variant); font-size: 13px; }
   .world { display: block; width: 100%; height: auto; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
@@ -444,6 +466,7 @@
     <svg class="s-icon" viewBox="0 0 24 24"><path d="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z"/></svg>
     <input id="search" type="text" placeholder="Sök titel, författare, tagg …" title="Flera villkor: separera med ; – och uteslut med -, t.ex. ”ryskt; -poli”" autocomplete="off">
     <button class="icon-btn clear" id="clearSearch" aria-label="Rensa"><svg viewBox="0 0 24 24"><path d="M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z"/></svg></button>
+    <button class="icon-btn filt" id="filterBtn" aria-label="Filter: språk, ursprung och taggar" title="Filter"><svg viewBox="0 0 24 24"><path d="M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z"/></svg><span class="badge" id="filterBadge" style="display:none"></span></button>
   </div>
 
   <div class="toolrow">
@@ -460,15 +483,12 @@
 
   <div class="chips" id="chips"></div>
   <div class="chips active-filters" id="activeFilters" style="display:none"></div>
-  <div class="count" id="count"></div>
+  <div class="countrow"><div class="count" id="count"></div>
+    <button class="add-main" id="addMain" aria-label="Lägg till (håll in för att skriva in)" title="Lägg till – håll in för att skriva in"><svg viewBox="0 0 24 24"><path d="M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Lägg till</button>
+  </div>
   <div class="selbar" id="selBar" hidden></div>
   <div class="list" id="list"></div>
 
-  <div class="fabs">
-    <button class="fab mini" id="scanBtn" aria-label="Skanna streckkod"><svg viewBox="0 0 24 24"><path d="M2,5h2v14H2zM5,5h1v14H5zM7,5h3v14H7zM11,5h1v14h-1zM13,5h2v14h-2zM16,5h1v14h-1zM18,5h1v14h-1zM20,5h2v14h-2z"/></svg></button>
-    <button class="fab big" id="addBtn" aria-label="Lägg till bok"><svg viewBox="0 0 24 24"><path d="M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button>
-    <button class="fab filter" id="filterBtn" aria-label="Filter: språk, ursprung och taggar"><svg viewBox="0 0 24 24"><path d="M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z"/></svg><span class="badge" id="filterBadge" style="display:none"></span></button>
-  </div>
 
   <!-- Navigering längst ner: Böcker / Önskelista / Statistik -->
   <nav class="bottomnav" id="bottomNav" aria-label="Vyer">
@@ -479,11 +499,15 @@
 
   <div class="scanner" id="scanner" hidden>
     <video id="scanVideo" playsinline muted></video>
-    <div class="scan-tabs" id="scanTabs"><button data-m="add" class="on">Lägg till</button><button data-m="check">Har vi den?</button></div>
+    <div class="scan-tabs" id="scanTabs"><button data-m="add" class="on">Skanna</button><button data-m="write">Skriv in</button><button data-m="check">Har vi den?</button></div>
+    <div class="scan-write" id="scanWrite" hidden>
+      <div class="note" id="scanNote" hidden></div>
+      <div class="field"><label>ISBN</label><input id="scanIsbn" inputmode="numeric" autocomplete="off" maxlength="20" enterkeyhint="search"></div>
+      <div class="sw-actions"><button class="btn-text" id="scanNoIsbn">Fyll i utan ISBN</button><span class="sp"></span><button class="btn-text" id="scanGo">Sök</button></div>
+    </div>
     <div class="scan-frame"></div>
     <div class="scan-bar">
       <span id="scanHint">Rikta kameran mot bokens streckkod</span>
-      <button id="scanManual">Skriv ISBN</button>
       <button id="scanClose">Avbryt</button>
     </div>
   </div>
