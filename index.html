@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#2F4F6F">
+<meta name="theme-color" content="#141218">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Bibliotek">
@@ -36,13 +36,18 @@
   .phone { position: relative; max-width: 560px; height: 100%; height: 100dvh; margin: 0 auto; background: var(--surface); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 0 24px rgba(0,0,0,.15); }
   .banner { background: #FFF4D6; color: #5C4400; font-size: 12.5px; line-height: 1.4; padding: 8px 12px; display: flex; gap: 8px; align-items: flex-start; }
   .banner button { margin-left: auto; background: none; border: 0; font-size: 16px; color: #5C4400; cursor: pointer; padding: 0 4px; }
+  .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0 !important; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  .topsafe { height: env(safe-area-inset-top); flex-shrink: 0; }
+  .searchrow { display: flex; align-items: center; gap: 4px; margin: 10px 4px 0 16px; flex-shrink: 0; }
+  .searchrow .search { flex: 1; min-width: 0; margin: 0; }
+  .menu-btn { color: var(--on-variant); flex-shrink: 0; }
   .appbar { background: var(--appbar); color: #fff; height: calc(56px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top) !important; display: flex; align-items: center; padding: 0 4px 0 16px; flex-shrink: 0; }
   .appbar h1 { font-size: 22px; font-weight: 400; margin: 0; flex: 1; }
   .icon-btn { width: 48px; height: 48px; border: 0; background: none; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: inherit; padding: 0; }
   .icon-btn:hover { background: var(--hover); }
   .appbar .icon-btn:hover { background: rgba(255,255,255,.12); }
   .icon-btn svg { width: 24px; height: 24px; fill: currentColor; }
-  .search { margin: 12px 16px 0; position: relative; }
+  .search { margin: 10px 16px 0; position: relative; }
   .search input { width: 100%; height: 48px; border: 1px solid var(--outline); border-radius: 4px; padding: 0 84px 0 44px; font: inherit; font-size: 16px; background: transparent; outline: none; }
   .search input:focus { border: 2px solid var(--primary); padding-left: 43px; }
   .search .s-icon { position: absolute; left: 12px; top: 12px; width: 24px; height: 24px; fill: var(--on-variant); }
@@ -56,7 +61,7 @@
   .fab.filter svg { fill: var(--on-primary, #fff); width: 26px; height: 26px; }
   .fab.filter.on { box-shadow: 0 0 0 3px var(--secondary), 0 3px 6px rgba(0,0,0,.25); }
   .fab.filter .badge { position: absolute; top: -6px; right: -6px; background: #C8553D !important; color: #fff !important; min-width: 20px; height: 20px; border-radius: 10px; box-shadow: 0 0 0 2px var(--surface, #fff); background: var(--primary); color: var(--on-primary, #fff); font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; padding: 0 5px; }
-  .active-filters { padding: 6px 16px 0; flex-wrap: wrap; overflow: visible; }
+  #activeFilters { padding: 6px 16px 0 54px; flex-wrap: wrap; overflow: visible; }
   /* Lika mellanrum (10 px) mellan sökrutan, Läst-raden, Typ-raden och raden med antal. Kategoriernas andra rad börjar under den första kategorin. */
   #chips { flex-wrap: wrap; overflow: visible; gap: 6px; padding: 10px 16px 0; position: relative; }
   #chips.labeled { padding-left: 54px; }
@@ -74,6 +79,11 @@
   .filters .f-head small { font-weight: 400; color: var(--on-variant); font-size: 12px; margin-left: 4px; }
   .filters .f-head.open + .sugg { margin: 8px 0 4px; }
   .filters .sugg { display: flex; flex-wrap: wrap; gap: 6px; }
+  .filters .f-status { margin: 8px 0 4px; }
+  .filters .segmented button { height: 32px; padding: 0 12px; font-size: 13px; }
+  .filters .f-reader { color: var(--on-variant); font-size: 12px; margin: 2px 0 4px; }
+  .filters .f-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .filters .f-foot .muted { flex: 1; margin: 0; }
   .muted.small { font-size: 12px; margin: 4px 0 8px; }
   .origin-field { border: 1px solid var(--outline); border-radius: 4px; padding: 14px 10px 4px; margin-top: 16px; }
   .origin-field .sugg { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px; }
@@ -99,7 +109,8 @@
   .add-main svg { width: 18px; height: 18px; fill: #fff; }
   .scope-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
   .scope-row .stats-scope { flex: 1; margin: 0; }
-  .scope-row .icon-btn { position: relative; width: 36px; height: 36px; margin: -4px -8px -4px 0; color: var(--on-variant); }
+  .scope-row .icon-btn { position: relative; width: 36px; height: 36px; margin: -4px 0; color: var(--on-variant); }
+  .scope-row .icon-btn:last-child { margin-right: -8px; }
   .scope-row .icon-btn.on { color: var(--primary); }
   .list { flex: 1; overflow-y: auto; padding-bottom: 24px; }
   .row { display: flex; align-items: center; min-height: 56px; padding: 6px 4px 6px 16px; cursor: pointer; }
@@ -131,7 +142,7 @@
   .fab.big { width: 56px; height: 56px; border-radius: 16px; background: var(--primary-container); }
   .fab.big svg { fill: var(--primary); }
   .fab.mini { width: 40px; height: 40px; border-radius: 12px; background: #C8553D; }
-  .menu { max-height: calc(100% - 64px); overflow-y: auto; position: absolute; top: 52px; right: 8px; background: var(--surface-2); border-radius: 4px; box-shadow: 0 4px 12px rgba(0,0,0,.25); min-width: 230px; padding: 8px 0; z-index: 28; display: none; }
+  .menu { max-height: calc(100% - 64px); overflow-y: auto; position: absolute; top: 60px; right: 8px; background: var(--surface-2); border-radius: 4px; box-shadow: 0 4px 12px rgba(0,0,0,.25); min-width: 230px; padding: 8px 0; z-index: 28; display: none; }
   .menu.open { display: block; }
   .menu button { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 16px; padding: 12px 16px; cursor: pointer; color: var(--on-surface); }
   .menu button:hover { background: var(--hover); }
@@ -455,28 +466,22 @@
 </head>
 <body>
 <div class="phone" id="phone">
-  <div class="appbar">
-    <button class="icon-btn" id="backBtn" aria-label="Tillbaka till biblioteket" hidden><svg viewBox="0 0 24 24"><path d="M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z"/></svg></button>
-    <h1>Bibliotek</h1>
-    <button class="icon-btn" id="menuBtn" aria-label="Fler alternativ"><svg viewBox="0 0 24 24"><path d="M12,8c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM12,16c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z"/></svg></button>
-  </div>
+  <!-- Ingen titelrad: navigeringsraden längst ner visar vilken vy man är i. Rubriken finns kvar för skärmläsare. -->
+  <div class="appbar sr-only"><h1>Bibliotek</h1><button class="icon-btn" id="backBtn" aria-label="Tillbaka till biblioteket" hidden><svg viewBox="0 0 24 24"><path d="M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z"/></svg></button></div>
+  <div class="topsafe"></div>
   <div class="menu" id="menu"></div>
 
+  <div class="searchrow" id="searchRow">
   <div class="search" id="searchWrap">
     <svg class="s-icon" viewBox="0 0 24 24"><path d="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z"/></svg>
     <input id="search" type="text" placeholder="Sök titel, författare, tagg …" title="Flera villkor: separera med ; – och uteslut med -, t.ex. ”ryskt; -poli”" autocomplete="off">
     <button class="icon-btn clear" id="clearSearch" aria-label="Rensa"><svg viewBox="0 0 24 24"><path d="M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z"/></svg></button>
     <button class="icon-btn filt" id="filterBtn" aria-label="Filter: språk, ursprung och taggar" title="Filter"><svg viewBox="0 0 24 24"><path d="M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z"/></svg><span class="badge" id="filterBadge" style="display:none"></span></button>
   </div>
+    <button class="icon-btn menu-btn" id="menuBtn" aria-label="Fler alternativ"><svg viewBox="0 0 24 24"><path d="M12,8c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM12,16c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z"/></svg></button>
+  </div>
 
   <div class="toolrow">
-  <span class="flab" id="statusLab">Läst</span>
-  <div class="segmented" id="statusGroup">
-    <button data-s="all" class="on">Alla</button>
-    <button data-s="unread">Olästa</button>
-    <button data-s="partial">Delvis</button>
-    <button data-s="read">Lästa</button>
-  </div>
   <div class="segmented" id="wishKindGroup" style="display:none"></div>
   <button class="wish-btn" id="wishBtn" aria-label="Visa önskelistan" hidden><svg viewBox="0 0 24 24"><path d="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z"/></svg><span>Önskelista</span></button>
   </div>
@@ -503,7 +508,7 @@
     <div class="scan-write" id="scanWrite" hidden>
       <div class="note" id="scanNote" hidden></div>
       <div class="field"><label>ISBN</label><input id="scanIsbn" inputmode="numeric" autocomplete="off" maxlength="20" enterkeyhint="search"></div>
-      <div class="sw-actions"><button class="btn-text" id="scanNoIsbn">Fyll i utan ISBN</button><span class="sp"></span><button class="btn-text" id="scanGo">Sök</button></div>
+      <div class="sw-actions"><button class="btn-text" id="scanNoIsbn">Fyll i utan ISBN</button><span class="sp"></span><button class="btn-text" id="scanCheckGo">Har vi den?</button><button class="btn-text" id="scanGo">Sök</button></div>
     </div>
     <div class="scan-frame"></div>
     <div class="scan-bar">

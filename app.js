@@ -180,7 +180,7 @@ function applyTheme() {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = dark ? "#1E2B38" : "#2F4F6F";
+  if (meta) meta.content = dark ? "#141218" : "#FFFBFE"; // samma som sidans bakgrund (ingen titelrad längre)
 }
 if (darkQuery) {
   const onChange = () => { if (themePref === "system") applyTheme(); };
@@ -494,6 +494,7 @@ const missingFilter = new Set();    // böcker som saknar någon av dessa uppgif
 const MISSING = [["isbn", "ISBN"], ["year", "år"], ["pages", "sidor"], ["origin", "ursprung"], ["country", "land"], ["language", "språk"]];
 const isMissing = (b, k) => k === "country" ? !b.country.length : k === "origin" ? !b.origin.length || b.origin.every((o) => o === "Övrigt/Okänd") : !b[k];
 let statusFilter = "all";
+let ignorePop = 0, guardTimer = null; // bakåtknappen: se syncGuard
 let statusReader = null; // null = vem som helst, annars "David"/"Felicia"
 let langFilter = "all";
 // Okänt språk räknas som Övrigt.
@@ -715,6 +716,33 @@ function queryMatch(q, test) {
 }
 
 // ---------- Rendering ----------
+// Typ-raden: "Alla" = inget kategorifilter (bara "Alla" markerad, alla böcker visas, även politisk sakprosa).
+// Tryck på en kategori → bara den. Avmarkeras sista kategorin → tillbaka till "Alla". Används i huvudvyn och i filterrutan.
+function metaChips(el, counts, changed) {
+  const chip = (label, on, onclick, cls = "") => {
+    const c = document.createElement("button");
+    c.className = "chip" + (on ? " on" : "") + (cls ? " " + cls : "");
+    c.textContent = label;
+    c.onclick = onclick;
+    el.appendChild(c);
+    return c;
+  };
+  const allOn = selectedMeta.size === 0;
+  chip("Alla", allOn, () => { if (!allOn) { selectedMeta.clear(); changed(); } }, "all-meta");
+  for (const m of META) {
+    const c = chip(m, selectedMeta.has(m), () => {
+      selectedMeta.has(m) ? selectedMeta.delete(m) : selectedMeta.add(m);
+      if (selectedMeta.size === META.length) selectedMeta.clear(); // alla valda = "Alla"
+      changed();
+    });
+    c.insertAdjacentHTML("beforeend", `<small>${counts.get(m) || 0}</small>`);
+    if (m === "Sakprosa" && selectedMeta.has("Sakprosa")) {
+      const n = books.filter(politicsOnly).length;
+      const t = chip(`Inkl. politik ${n}`, includePolitics, () => { includePolitics = !includePolitics; changed(); }, "toggle");
+      t.title = "Sakprosa med taggen Socialism, Anarkism eller Antikolonialism";
+    }
+  }
+}
 function renderChips() {
   const counts = new Map(tagCounts());
   const origins = new Map(originCounts());
@@ -730,34 +758,11 @@ function renderChips() {
   el.style.display = books.length ? "flex" : "none";
   el.classList.add("labeled");
   el.innerHTML = `<span class="flab">Typ</span>`;
-  const chip = (label, on, onclick, cls = "") => {
-    const c = document.createElement("button");
-    c.className = "chip" + (on ? " on" : "") + (cls ? " " + cls : "");
-    c.textContent = label;
-    c.onclick = onclick;
-    el.appendChild(c);
-    return c;
-  };
-  // "Alla" = inget kategorifilter: bara "Alla" är markerad och alla böcker visas (även politisk sakprosa).
-  // Tryck på en kategori → bara den. Avmarkeras sista kategorin → tillbaka till "Alla".
-  const allOn = selectedMeta.size === 0;
-  chip("Alla", allOn, () => { if (!allOn) { selectedMeta.clear(); renderChips(); renderList(); } }, "all-meta");
-  for (const m of META) {
-    const c = chip(m, selectedMeta.has(m), () => {
-      selectedMeta.has(m) ? selectedMeta.delete(m) : selectedMeta.add(m);
-      if (selectedMeta.size === META.length) selectedMeta.clear(); // alla valda = "Alla"
-      renderChips(); renderList();
-    });
-    c.insertAdjacentHTML("beforeend", `<small>${counts.get(m) || 0}</small>`);
-    if (m === "Sakprosa" && selectedMeta.has("Sakprosa")) {
-      const n = books.filter(politicsOnly).length;
-      const t = chip(`Inkl. politik ${n}`, includePolitics, () => { includePolitics = !includePolitics; renderChips(); renderList(); }, "toggle");
-      t.title = "Sakprosa med taggen Socialism, Anarkism eller Antikolonialism";
-    }
-  }
+  metaChips(el, counts, () => { renderChips(); renderList(); });
   // Rad 4: aktiva filter från filterpanelen
   const act = $("activeFilters");
   const active = [
+    ...(statusFilter !== "all" ? [["s", statusText()]] : []),
     ...(langFilter !== "all" ? [["l", langFilter]] : []),
     ...(loanOnly ? [["loan", "Utlånade"]] : []),
     ...(borrowedOnly ? [["bor", "Inlånade"]] : []),
@@ -774,7 +779,7 @@ function renderChips() {
     c.className = "chip removable " + (k.startsWith("x") ? "excluded" : "on");
     c.textContent = (k.startsWith("x") ? "Ej " : "") + (k === "m" ? "Saknar " + MISSING.find((x) => x[0] === v)[1] : k.endsWith("c") ? countryName(v) : v) + " ✕";
     c.onclick = () => {
-      if (k === "l") langFilter = "all"; else if (k === "loan") loanOnly = false; else if (k === "bor") borrowedOnly = false; else if (k === "award") awardOnly = false; else if (k === "m") missingFilter.delete(v); else sets[k].delete(v);
+      if (k === "s") { statusFilter = "all"; statusReader = null; } else if (k === "l") langFilter = "all"; else if (k === "loan") loanOnly = false; else if (k === "bor") borrowedOnly = false; else if (k === "award") awardOnly = false; else if (k === "m") missingFilter.delete(v); else sets[k].delete(v);
       renderChips(); renderList();
     };
     act.appendChild(c);
@@ -803,10 +808,10 @@ function clearFilters() {
   syncStatusUI();
   renderChips(); renderList();
 }
-// Filterpanel: Språk, Ursprung (något av) och Taggar (alla valda).
+// Filterpanel: Läst, Typ, Ursprung (något av), Taggar (alla valda), Land, Språk och Övrigt.
 // Tryck en gång = visa bara dessa, två gånger = filtrera bort dem, tre gånger = av.
 // Rubrikerna i filterpanelen fälls ut/in; Land och Övrigt är stängda från början. Valet gäller tills appen laddas om.
-const filterOpen = { "Språk": true, "Ursprung": true, "Taggar": true, "Land": false, "Övrigt": false };
+const filterOpen = { "Läst": true, "Typ": true, "Ursprung": true, "Taggar": true, "Land": false, "Språk": false, "Övrigt": false };
 function openFilters() {
   const body = document.createElement("div");
   body.className = "filters";
@@ -826,20 +831,27 @@ function openFilters() {
       return open;
     };
     const refresh = () => { draw(); renderChips(); renderList(); };
-    // Språk: ett val åt gången
-    const lgOpen = head("Språk", "", langFilter !== "all" ? 1 : 0);
-    const lg = document.createElement("div");
-    lg.className = "sugg";
-    const lc = new Map();
-    for (const b of books) lc.set(langOf(b), (lc.get(langOf(b)) || 0) + 1);
-    for (const [v, label] of [["all", "Alla"], ...["Svenska", "Engelska", "Ryska", "Övrigt"].map((x) => [x, `${x} (${lc.get(x) || 0})`])]) {
-      const c = document.createElement("button");
-      c.className = "chip" + (langFilter === v ? " on" : "");
-      c.textContent = label;
-      c.onclick = () => { langFilter = v; refresh(); };
-      lg.appendChild(c);
+    // Läst: Alla | Olästa | Delvis | Lästa (Olästa/Lästa frågar vems läsning som gäller).
+    if (head("Läst", "", statusFilter !== "all" ? 1 : 0)) {
+      const g = document.createElement("div");
+      g.className = "segmented f-status";
+      for (const k of ["all", "unread", "partial", "read"]) {
+        const c = document.createElement("button");
+        c.dataset.s = k;
+        if (statusFilter === k) c.className = "on";
+        c.textContent = STATUS_LABEL[k] + (statusFilter === k && statusReader ? " · " + statusReader : "");
+        c.onclick = () => pickStatus(k, draw);
+        g.appendChild(c);
+      }
+      body.appendChild(g);
     }
-    if (lgOpen) body.appendChild(lg);
+    // Typ: samma val som raden i huvudvyn.
+    if (head("Typ", "", selectedMeta.size ? 1 : 0)) {
+      const g = document.createElement("div");
+      g.className = "sugg f-meta";
+      metaChips(g, new Map(tagCounts()), refresh);
+      body.appendChild(g);
+    }
     const section = (title, hint, entries, inc, exc, label = (v) => v) => {
       if (!head(title, hint, inc.size + exc.size)) return;
       const g = document.createElement("div");
@@ -864,6 +876,20 @@ function openFilters() {
     const tags = tagCounts().filter(([t]) => !META.includes(t));
     section("Taggar", "1 tryck: visa (alla valda) · 2: dölj · 3: av", tags, selectedTags, excludedTags);
     section("Land", "1 tryck: visa · 2: dölj · 3: av", countryCounts(), selectedCountries, excludedCountries, countryName);
+    // Språk: ett val åt gången
+    const lgOpen = head("Språk", "", langFilter !== "all" ? 1 : 0);
+    const lg = document.createElement("div");
+    lg.className = "sugg";
+    const lc = new Map();
+    for (const b of books) lc.set(langOf(b), (lc.get(langOf(b)) || 0) + 1);
+    for (const [v, label] of [["all", "Alla"], ...["Svenska", "Engelska", "Ryska", "Övrigt"].map((x) => [x, `${x} (${lc.get(x) || 0})`])]) {
+      const c = document.createElement("button");
+      c.className = "chip" + (langFilter === v ? " on" : "");
+      c.textContent = label;
+      c.onclick = () => { langFilter = v; refresh(); };
+      lg.appendChild(c);
+    }
+    if (lgOpen) body.appendChild(lg);
     // Övrigt: utlånade och böcker som saknar uppgifter (någon av de valda).
     const oOpen = head("Övrigt", "", (loanOnly ? 1 : 0) + (borrowedOnly ? 1 : 0) + (awardOnly ? 1 : 0) + missingFilter.size);
     const og = document.createElement("div");
@@ -876,17 +902,29 @@ function openFilters() {
       () => { missingFilter.has(k) ? missingFilter.delete(k) : missingFilter.add(k); });
     if (oOpen) body.appendChild(og);
     const n = selectedOrigins.size + selectedTags.size + excludedOrigins.size + excludedTags.size + selectedCountries.size + excludedCountries.size + (langFilter !== "all" ? 1 : 0) + (loanOnly ? 1 : 0) + (borrowedOnly ? 1 : 0) + (awardOnly ? 1 : 0) + missingFilter.size;
+    const foot = document.createElement("div");
+    foot.className = "f-foot";
     const res = document.createElement("p");
     res.className = "muted";
     res.textContent = `${plural(books.filter((b) => matches(b, query.toLowerCase())).length)} matchar`;
-    body.appendChild(res);
-    if (n) {
+    foot.appendChild(res);
+    if (n || statusFilter !== "all") {
       const r = document.createElement("button");
       r.className = "btn-text small";
       r.textContent = "Rensa filter";
       r.onclick = () => { clearFilters(); draw(); };
-      body.appendChild(r);
+      foot.appendChild(r);
     }
+    // Startvyn (Typ, Inkl. politik, Läst och språk) sparas på den här telefonen.
+    const sv = document.createElement("button");
+    sv.className = "btn-text small";
+    sv.textContent = "Spara som startvy";
+    sv.onclick = () => {
+      const now = currentView();
+      try { localStorage.setItem(START_KEY, JSON.stringify(now)); snackbar(`Startvyn sparad: ${viewSummary(now)}`); } catch (e) { snackbar("Kunde inte spara startvyn"); }
+    };
+    foot.appendChild(sv);
+    body.appendChild(foot);
   };
   draw();
   dialog({ title: "Filter", body, buttons: [{ label: "Klar" }] });
@@ -1038,8 +1076,8 @@ function refreshAll() {
   $("wishBtn").classList.toggle("on", wish);
   $("wishBtn").querySelector("span").textContent = wishes.length ? `Önskelista (${wishes.length})` : "Önskelista";
   $("wishBtn").setAttribute("aria-label", "Visa önskelistan");
-  $("statusGroup").style.display = wish ? "none" : "";
-  $("statusLab").style.display = wish ? "none" : "";
+  // Läst-filtret ligger i filterrutan; raden under sökrutan används bara av önskelistans Alla | Skönlitteratur | Sakprosa.
+  document.querySelector(".toolrow").style.display = wish ? "" : "none";
   // Navigeringsraden längst ner ersätter önskelisteknappen, tillbakapilen och Statistik i menyn.
   document.querySelectorAll("#bottomNav button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
   $("wishCount").textContent = wishes.length || "";
@@ -1047,7 +1085,7 @@ function refreshAll() {
   $("backBtn").hidden = true;
   // Statistiken är en egen vy utan sök, filter och knappar.
   // Statistiken har filter (kategori, läst-status, filterknappen) men ingen sökruta och inga lägg till-knappar.
-  $("searchWrap").style.display = stats ? "none" : "";
+  $("searchRow").style.display = stats ? "none" : "";
   document.querySelector(".countrow").style.display = stats ? "none" : "";
   $("wishBtn").style.display = "none";
   $("addMain").style.display = selectMode ? "none" : "";
@@ -1063,9 +1101,15 @@ function refreshAll() {
 function setMode(m, fromPop = false) {
   if (m !== "library") exitSelect(false);
   if (!fromPop) {
-    const inHist = history.state && history.state.bibMode;
+    const st = history.state || {};
+    const inHist = st.bibMode;
     try {
-      if (m === "library") { if (inHist) history.back(); }
+      // Byte av vy medan en ruta är öppen: överst ligger då bakåtknappens extra post (guard).
+      if (st.guard) {
+        if (m === "library") { if (inHist) { ignorePop++; history.go(-2); } }
+        else if (inHist) history.replaceState({ bibMode: m, guard: true }, "");
+        else history.pushState({ bibMode: m }, "");
+      } else if (m === "library") { if (inHist) history.back(); }
       else if (inHist) history.replaceState({ bibMode: m }, "");
       else history.pushState({ bibMode: m }, "");
     } catch (e) {}
@@ -1170,7 +1214,16 @@ function settingsDialog() {
   if (user) entries.push([`Logga ut (${user.email})`, () => signOut(auth)]);
   listDialog("Inställningar", entries);
 }
-$("menuBtn").onclick = (e) => { e.stopPropagation(); $("menu").classList.toggle("open"); };
+// ⋮ sitter till höger om sökrutan (i Statistik på raden "Baserat på …"); menyn öppnas under knappen.
+function toggleMenu(e) {
+  e.stopPropagation();
+  const m = $("menu");
+  if (m.classList.contains("open")) { m.classList.remove("open"); return; }
+  const r = e.currentTarget.getBoundingClientRect(), pr = $("phone").getBoundingClientRect();
+  m.style.top = Math.round(r.bottom - pr.top + 4) + "px";
+  m.classList.add("open");
+}
+$("menuBtn").onclick = toggleMenu;
 document.addEventListener("click", (e) => { if (!$("menu").contains(e.target)) $("menu").classList.remove("open"); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("menu").classList.remove("open"); });
 
@@ -1228,6 +1281,7 @@ function dialog({ title, body, buttons = [], neutral = null, cancelable = true, 
     d.appendChild(act);
   }
   scrim.appendChild(d);
+  scrim.dataset.cancelable = cancelable ? "1" : "0";
   if (cancelable) scrim.addEventListener("click", (e) => { if (e.target === scrim) close(); });
   $("phone").appendChild(scrim);
   return { close, el: d };
@@ -1798,6 +1852,7 @@ function setScanMode(m) {
   $("scanNote").textContent = camProblem;
   $("scanGo").textContent = m === "check" ? "Har vi den?" : "Sök";
   $("scanNoIsbn").hidden = m === "check";
+  $("scanCheckGo").hidden = m === "check"; // i Skriv in kan man också bara kolla om vi har boken
   $("scanHint").textContent = write ? (m === "check" ? "Skriv ISBN för att se om ni har boken" : "Skriv ISBN – författare och titel hämtas")
     : m === "check" ? "Har vi den? Rikta kameran mot streckkoden" : "Rikta kameran mot bokens streckkod";
   if (write && !$("scanner").hidden) setTimeout(() => $("scanIsbn").focus(), 50);
@@ -1888,6 +1943,11 @@ $("scanClose").onclick = stopScan;
     stopScan(); onBarcode(v);
   };
   $("scanGo").onclick = go;
+  $("scanCheckGo").onclick = () => {
+    const v = $("scanIsbn").value.trim();
+    if (!v) { $("scanIsbn").focus(); return; }
+    stopScan(); scanCheck = true; onBarcode(v);
+  };
   $("scanIsbn").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
   $("scanNoIsbn").onclick = () => { stopScan(); mode === "wish" ? editWish(null) : editBook(null); };
 }
@@ -2412,7 +2472,35 @@ function deleteWishes(list, text) {
 
 $("backBtn").onclick = () => setMode("library");
 document.querySelectorAll("#bottomNav button").forEach((b) => { b.onclick = () => { if (mode !== b.dataset.mode) setMode(b.dataset.mode); else $("list").scrollTop = 0; }; });
+// Bakåtknappen (Android): stänger först det som är öppet (ruta, skanner, meny) i stället för att byta vy eller lämna appen.
+// Så länge något är öppet ligger en extra post ("guard") överst i webbläsarens historik; bakåt tar bort den och stänger det översta.
+const overlayOpen = () => !!document.querySelector("#phone > .scrim") || !$("scanner").hidden || $("menu").classList.contains("open");
+let guardWaits = 0;
+function syncGuard() {
+  clearTimeout(guardTimer);
+  // Vänta ett ögonblick: en ruta som stängs och genast ersätts av en ny ska inte ge två steg i historiken.
+  guardTimer = setTimeout(() => {
+    // Vänta tills en pågående bakåtnavigering är klar (högst ett par sekunder).
+    if (ignorePop && guardWaits++ < 40) { guardTimer = setTimeout(syncGuard, 50); return; }
+    ignorePop = 0; guardWaits = 0;
+    const g = !!(history.state && history.state.guard), open = overlayOpen();
+    if (open && !g) history.pushState({ ...(history.state || {}), guard: true }, "");
+    else if (!open && g) { ignorePop++; history.back(); }
+  }, 0);
+}
+new MutationObserver(syncGuard).observe($("phone"), { childList: true });
+new MutationObserver(syncGuard).observe($("scanner"), { attributes: true, attributeFilter: ["hidden"] });
+new MutationObserver(syncGuard).observe($("menu"), { attributes: true, attributeFilter: ["class"] });
+function closeTopOverlay() {
+  const scrims = document.querySelectorAll("#phone > .scrim");
+  const top = scrims[scrims.length - 1];
+  if (top) { if (top.dataset.cancelable !== "0") top.remove(); return; } // t.ex. "Söker …" kan inte avbrytas
+  if (!$("scanner").hidden) { stopScan(); return; }
+  $("menu").classList.remove("open");
+}
 window.addEventListener("popstate", () => {
+  if (ignorePop) { ignorePop--; syncGuard(); return; }
+  if (overlayOpen()) { closeTopOverlay(); syncGuard(); return; }
   const m = (history.state && history.state.bibMode) || "library";
   if (m !== mode) setMode(m, true);
 });
@@ -3443,7 +3531,7 @@ function renderStats() {
   const card = (v, l) => `<div class="card"><div class="v">${v}</div><div class="l">${l}</div></div>`;
   const owned = books.filter((b) => !isBorrowed(b)).length;
   // Raden har alltid sin plats (tom när inget filter är valt), så att vyn inte hoppar när man filtrerar.
-  const scopeRow = `<div class="scope-row"><p class="stats-scope">${n !== owned ? `Baserat på ${plural(n)} av ${owned} (filtrerat)` : "Alla böcker"}</p><button class="icon-btn${filterCount ? " on" : ""}" id="statsFilter" aria-label="Filter: språk, ursprung och taggar" title="Filter"><svg viewBox="0 0 24 24"><path d="M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z"/></svg>${filterCount ? `<span class="badge">${filterCount}</span>` : ""}</button></div>`;
+  const scopeRow = `<div class="scope-row"><p class="stats-scope">${n !== owned ? `Baserat på ${plural(n)} av ${owned} (filtrerat)` : "Alla böcker"}</p><button class="icon-btn${filterCount ? " on" : ""}" id="statsFilter" aria-label="Filter: språk, ursprung och taggar" title="Filter"><svg viewBox="0 0 24 24"><path d="M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z"/></svg>${filterCount ? `<span class="badge">${filterCount}</span>` : ""}</button><button class="icon-btn" id="statsMenu" aria-label="Fler alternativ"><svg viewBox="0 0 24 24"><path d="M12,8c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM12,16c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z"/></svg></button></div>`;
   let html = scopeRow + `<div class="cards">${card(fmt(n), "böcker")}${card(fmt(pages), "sidor")}${card(pct(read, n) + " %", "lästa av någon")}${card(fmt(wishes.length), "på önskelistan")}</div>`;
   // Varje stapelrad kan ha en åtgärd (4:e elementet): tryck för att se böckerna i en ny ruta.
   const acts = [];
@@ -3501,6 +3589,7 @@ function renderStats() {
     list.scrollTop = y;
   };
   const sf = box.querySelector("#statsFilter"); if (sf) sf.onclick = openFilters;
+  const sm = box.querySelector("#statsMenu"); if (sm) sm.onclick = toggleMenu;
   box.addEventListener("click", (e) => { const r = e.target.closest("[data-act]"); if (r) acts[Number(r.dataset.act)](); });
   box.addEventListener("keydown", (e) => { const r = e.target.closest("[data-act]"); if (r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); acts[Number(r.dataset.act)](); } });
   $("selBar").hidden = true;
@@ -3701,32 +3790,22 @@ $("search").addEventListener("input", (e) => {
 $("clearSearch").onclick = () => { $("search").value = ""; query = ""; $("searchWrap").classList.remove("has-text"); renderList(); };
 
 $("filterBtn").onclick = openFilters;
-// Olästa/Lästa: välj vems läsning som gäller (vem som helst, David eller Felicia).
+// Olästa/Lästa: välj vems läsning som gäller (vem som helst, David eller Felicia). Valet görs i filterrutan.
 function setStatus(s, reader) {
-  statusFilter = s; statusReader = s === "all" ? null : reader;
-  syncStatusUI();
-  renderList();
+  statusFilter = s; statusReader = s === "all" || s === "partial" ? null : reader;
+  renderChips(); renderList();
 }
-function syncStatusUI() {
-  const s = statusFilter;
-  $("statusGroup").querySelectorAll("button").forEach((x) => {
-    x.classList.toggle("on", x.dataset.s === s);
-    const base = x.dataset.s === "read" ? "Lästa" : x.dataset.s === "unread" ? "Olästa" : x.dataset.s === "partial" ? "Delvis" : "Alla";
-    x.textContent = base + (x.dataset.s === s && statusReader ? " · " + statusReader : "");
-  });
+function syncStatusUI() {} // Läst-raden finns inte längre i huvudvyn; filterrutan och filterchipsen ritas om från statusFilter.
+const STATUS_LABEL = { all: "Alla", unread: "Olästa", partial: "Delvis", read: "Lästa" };
+const statusText = () => STATUS_LABEL[statusFilter] + (statusReader ? " · " + statusReader : "");
+function pickStatus(s, done) {
+  if (s === "all" || s === "partial") { setStatus(s, null); if (done) done(); return; }
+  const verb = s === "read" ? "Lästa av" : "Olästa av";
+  choiceDialog(s === "read" ? "Visa lästa" : "Visa olästa",
+    [["", s === "read" ? "Lästa av någon" : "Olästa av alla"], ...READERS.map((n) => [n, `${verb} ${n}`])],
+    statusFilter === s ? (statusReader || "") : null,
+    (k) => { setStatus(s, k || null); if (done) done(); });
 }
-syncStatusUI();
-$("statusGroup").querySelectorAll("button").forEach((b) => {
-  b.onclick = () => {
-    const s = b.dataset.s;
-    if (s === "all" || s === "partial") { setStatus(s, null); return; }
-    const verb = s === "read" ? "Lästa av" : "Olästa av";
-    choiceDialog(s === "read" ? "Visa lästa" : "Visa olästa",
-      [["", s === "read" ? "Lästa av någon" : "Olästa av alla"], ...READERS.map((n) => [n, `${verb} ${n}`])],
-      statusFilter === s ? (statusReader || "") : null,
-      (k) => setStatus(s, k || null));
-  };
-});
 window.addEventListener("online", () => { if (syncState === "offline") { syncState = "synkar …"; renderList(); } });
 window.addEventListener("offline", () => { syncState = "offline"; renderList(); });
 
