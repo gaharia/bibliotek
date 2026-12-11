@@ -1089,6 +1089,8 @@ function refreshAll() {
   document.querySelector(".countrow").style.display = stats ? "none" : "";
   $("wishBtn").style.display = "none";
   $("addMain").style.display = selectMode ? "none" : "";
+  $("addMain").title = wish ? "Lägg till önskning – håll in för att skanna" : "Lägg till – håll in för att skriva in";
+  $("addMain").setAttribute("aria-label", wish ? "Lägg till önskning (håll in för att skanna)" : "Lägg till (håll in för att skriva in)");
   $("filterBtn").style.display = wish ? "none" : "";
   $("searchWrap").classList.toggle("nofilt", wish);
   if (wish) { renderWishChips(); $("activeFilters").style.display = "none"; } else renderChips();
@@ -1823,11 +1825,14 @@ function finalDeleteAll(backedUp) {
   btn.addEventListener("pointerdown", (e) => {
     if (e.button > 0) return;
     long = false; clear();
-    timer = setTimeout(() => { timer = null; long = true; if (navigator.vibrate) navigator.vibrate(30); startScan("write"); }, 500);
+    timer = setTimeout(() => { timer = null; long = true; if (navigator.vibrate) navigator.vibrate(30); mode === "wish" ? startScan("add") : startScan("write"); }, 500);
   });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) btn.addEventListener(ev, clear);
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
-  btn.onclick = (e) => { clear(); if (long) { long = false; e.preventDefault(); return; } startScan("add"); };
+  btn.onclick = (e) => { clear(); if (long) { long = false; e.preventDefault(); return; }
+    // Önskelistan: oftast kan man inte skanna en bok man inte har, så kort tryck öppnar rutan Ny önskning direkt.
+    if (mode === "wish") editWish(null); else startScan("add");
+  };
 }
 
 // ---------- Streckkod ----------
