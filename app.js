@@ -2518,7 +2518,30 @@ const overlayLevels = () => document.querySelectorAll("#phone > .scrim").length 
 const overlayOpen = () => overlayLevels() > 0;
 const histDepth = () => (history.state && history.state.depth) || 0;
 let guardWaits = 0;
+// Chrome (även på Android) har CloseWatcher: bakåtknappen stänger då en nivå i taget utan att röra historiken, och
+// historiken används bara för vybyten. Varje nivå får en egen CloseWatcher, skapad i trycket som öppnar nivån
+// (CloseWatchers som skapas utan tryck slås ihop med nivån under). Saknas CloseWatcher används historiken (nedan).
+const useCloseWatcher = typeof CloseWatcher === "function";
+const watchers = [];
+function syncWatchers() {
+  const lv = overlayLevels();
+  while (watchers.length > lv) { const w = watchers.pop(); w.dead = true; try { w.destroy(); } catch (e) {} }
+  while (watchers.length < lv) {
+    let w;
+    try { w = new CloseWatcher(); } catch (e) { break; }
+    w.onclose = () => {
+      if (w.dead) return;
+      w.dead = true;
+      const i = watchers.indexOf(w); if (i >= 0) watchers.splice(i, 1);
+      const before = overlayLevels();
+      closeTopOverlay();
+      if (overlayLevels() === before) syncWatchers(); // kunde inte stängas (t.ex. "Söker …"): ny vakt
+    };
+    watchers.push(w);
+  }
+}
 function syncGuard() {
+  if (useCloseWatcher) { syncWatchers(); return; }
   // Fler nivåer än steg: lägg till steg direkt (vi är i trycket som öppnade nivån).
   if (!ignorePop) {
     const lv = overlayLevels();
@@ -2554,8 +2577,9 @@ function closeTopOverlay() {
 window.addEventListener("popstate", () => {
   if (ignorePop) { ignorePop--; syncGuard(); return; }
   // Bakåt: stäng nivåer tills de stämmer med historiken (normalt en). Inget nytt steg läggs till här.
+  // (Med CloseWatcher har nivåerna inga steg i historiken; då gäller bara vybytet nedan.)
   const target = histDepth();
-  if (overlayLevels() > target) {
+  if (!useCloseWatcher && overlayLevels() > target) {
     for (let i = 0; i < 10 && overlayLevels() > target; i++) {
       const before = overlayLevels();
       closeTopOverlay();
