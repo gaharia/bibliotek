@@ -1110,10 +1110,10 @@ function setMode(m, fromPop = false) {
     const st = history.state || {};
     const inHist = st.bibMode;
     try {
-      // Byte av vy medan en ruta är öppen: överst ligger då bakåtknappens extra post (guard).
+      // Byte av vy medan något är öppet: överst ligger då bakåtknappens steg (guard, depth st).
       if (st.guard) {
-        if (m === "library") { if (inHist) { ignorePop++; history.go(-2); } }
-        else if (inHist) history.replaceState({ bibMode: m, guard: true }, "");
+        if (m === "library") { if (inHist) { ignorePop++; history.go(-(st.depth || 1) - 1); } }
+        else if (inHist) history.replaceState({ ...st, bibMode: m }, "");
         else history.pushState({ bibMode: m }, "");
       } else if (m === "library") { if (inHist) history.back(); }
       else if (inHist) history.replaceState({ bibMode: m }, "");
@@ -2508,44 +2508,61 @@ function deleteWishes(list, text) {
 
 $("backBtn").onclick = () => setMode("library");
 document.querySelectorAll("#bottomNav button").forEach((b) => { b.onclick = () => { if (mode !== b.dataset.mode) setMode(b.dataset.mode); else $("list").scrollTop = 0; }; });
-// Bakåtknappen (Android): stänger först det som är öppet (ruta, skanner, meny) i stället för att byta vy eller lämna appen.
-// Så länge något är öppet ligger en extra post ("guard") överst i webbläsarens historik; bakåt tar bort den och stänger det översta.
-const overlayOpen = () => !!document.querySelector("#phone > .scrim") || !$("scanner").hidden || $("menu").classList.contains("open") || selectMode;
+// Bakåtknappen (Android): stänger först det som är öppet (ruta, skanner, meny, Markera flera) i stället för att byta vy
+// eller lämna appen. Varje öppen nivå har ett eget steg i webbläsarens historik (state.depth = antal nivåer).
+// Stegen läggs ALLTID till i samma tryck som öppnar nivån och aldrig i efterhand: Chrome på Android hoppar över
+// historiksteg som en sida lagt till utan att användaren rört skärmen, och då stänger bakåtknappen hela appen.
+// Bakåt tar bort ett steg och stänger en nivå; stängs något med Stäng/Avbryt/Spara går appen själv bakåt i historiken.
+const overlayLevels = () => document.querySelectorAll("#phone > .scrim").length + (!$("scanner").hidden ? 1 : 0) +
+  ($("menu").classList.contains("open") ? 1 : 0) + (selectMode ? 1 : 0);
+const overlayOpen = () => overlayLevels() > 0;
+const histDepth = () => (history.state && history.state.depth) || 0;
 let guardWaits = 0;
 function syncGuard() {
-  clearTimeout(guardTimer);
-  // Öppnas något: lägg bakåtsteget direkt, i samma tryck som öppnade rutan. Chrome på Android hoppar annars över
-  // steg som en sida lägger till utan att användaren rört skärmen, och då stänger bakåtknappen hela appen.
-  if (!ignorePop && overlayOpen() && !(history.state && history.state.guard)) {
-    try { history.pushState({ ...(history.state || {}), guard: true }, ""); } catch (e) {}
+  // Fler nivåer än steg: lägg till steg direkt (vi är i trycket som öppnade nivån).
+  if (!ignorePop) {
+    const lv = overlayLevels();
+    for (let d = histDepth(); d < lv; d++) {
+      try { history.pushState({ ...(history.state || {}), guard: true, depth: d + 1 }, ""); } catch (e) { break; }
+    }
   }
-  // Vänta ett ögonblick: en ruta som stängs och genast ersätts av en ny ska inte ge två steg i historiken.
+  // Färre nivåer än steg: gå tillbaka i historiken – efter ett ögonblick, så att en ruta som stängs och genast
+  // ersätts av en ny (omritning) inte ger något steg alls.
+  clearTimeout(guardTimer);
   guardTimer = setTimeout(() => {
-    // Vänta tills en pågående bakåtnavigering är klar (högst ett par sekunder).
-    if (ignorePop && guardWaits++ < 40) { guardTimer = setTimeout(syncGuard, 50); return; }
+    if (ignorePop && guardWaits++ < 40) { guardTimer = setTimeout(syncGuard, 50); return; } // pågående bakåtnavigering
     ignorePop = 0; guardWaits = 0;
-    const g = !!(history.state && history.state.guard), open = overlayOpen();
-    if (open && !g) history.pushState({ ...(history.state || {}), guard: true }, "");
-    else if (!open && g) { ignorePop++; history.back(); }
+    const diff = histDepth() - overlayLevels();
+    if (diff > 0) { ignorePop++; history.go(-diff); }
   }, 0);
 }
 new MutationObserver(syncGuard).observe($("phone"), { childList: true });
 new MutationObserver(syncGuard).observe($("scanner"), { attributes: true, attributeFilter: ["hidden"] });
 new MutationObserver(syncGuard).observe($("menu"), { attributes: true, attributeFilter: ["class"] });
 new MutationObserver(syncGuard).observe($("selBar"), { attributes: true, attributeFilter: ["hidden"] });
-// Laddas appen om med ett bakåtsteg för en ruta överst i historiken finns ingen ruta längre: ta bort markeringen.
-if (history.state && history.state.guard) { const { guard, ...rest } = history.state; history.replaceState(rest, ""); }
+// Laddas appen om med steg för rutor överst i historiken finns inga rutor längre: ta bort markeringen.
+if (history.state && history.state.guard) { const { guard, depth, ...rest } = history.state; history.replaceState(rest, ""); }
 function closeTopOverlay() {
   const scrims = document.querySelectorAll("#phone > .scrim");
   const top = scrims[scrims.length - 1];
-  if (top) { if (top.dataset.cancelable !== "0") top.remove(); return; } // t.ex. "Söker …" kan inte avbrytas
-  if (!$("scanner").hidden) { stopScan(); return; }
-  if ($("menu").classList.contains("open")) { $("menu").classList.remove("open"); return; }
-  if (selectMode) exitSelect(); // Markera flera: bakåt lämnar markeringsläget
+  if (top) { if (top.dataset.cancelable !== "0") top.remove(); return false; } // t.ex. "Söker …" kan inte avbrytas
+  if (!$("scanner").hidden) { stopScan(); return true; }
+  if ($("menu").classList.contains("open")) { $("menu").classList.remove("open"); return true; }
+  if (selectMode) { exitSelect(); return true; } // Markera flera: bakåt lämnar markeringsläget
+  return false;
 }
 window.addEventListener("popstate", () => {
   if (ignorePop) { ignorePop--; syncGuard(); return; }
-  if (overlayOpen()) { closeTopOverlay(); syncGuard(); return; }
+  // Bakåt: stäng nivåer tills de stämmer med historiken (normalt en). Inget nytt steg läggs till här.
+  const target = histDepth();
+  if (overlayLevels() > target) {
+    for (let i = 0; i < 10 && overlayLevels() > target; i++) {
+      const before = overlayLevels();
+      closeTopOverlay();
+      if (overlayLevels() === before) break; // kan inte stängas (t.ex. "Söker …")
+    }
+    return;
+  }
   const m = (history.state && history.state.bibMode) || "library";
   if (m !== mode) setMode(m, true);
 });
