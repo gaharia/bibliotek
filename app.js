@@ -252,6 +252,7 @@ $("loginBtn").onclick = async () => {
 function listen() {
   unsubscribe = onSnapshot(booksCol, { includeMetadataChanges: true }, (snap) => {
     books = snap.docs.map((d) => fromDoc(d.id, d.data()));
+    dataVer++;
     syncState = snap.metadata.hasPendingWrites ? "sparar …" : (snap.metadata.fromCache ? (navigator.onLine ? "synkar …" : "offline") : "");
     refreshAll();
     if (!snap.metadata.fromCache) checkBackup();
@@ -270,6 +271,7 @@ function listen() {
 function listenWishes() {
   unsubscribeWishes = onSnapshot(wishCol, (snap) => {
     wishes = snap.docs.map((d) => wishFromDoc(d.id, d.data()));
+    dataVer++;
     refreshAll();
   }, (err) => {
     if (!err || err.code !== "permission-denied") toast("Synkfel (önskelista): " + (err && err.message ? err.message : err));
@@ -495,6 +497,7 @@ const MISSING = [["isbn", "ISBN"], ["year", "år"], ["pages", "sidor"], ["origin
 const isMissing = (b, k) => k === "country" ? !b.country.length : k === "origin" ? !b.origin.length || b.origin.every((o) => o === "Övrigt/Okänd") : !b[k];
 let statusFilter = "all";
 let ignorePop = 0, guardTimer = null; // bakåtknappen: se syncGuard
+let dataVer = 0; // ökar vid varje ändring i böcker/önskelista (för rutor som ritas om när de syns igen)
 let statusReader = null; // null = vem som helst, annars "David"/"Felicia"
 let langFilter = "all";
 // Okänt språk räknas som Övrigt.
@@ -1071,6 +1074,7 @@ function renderList() {
 }
 
 function refreshAll() {
+  { const top = [...document.querySelectorAll("#phone > .scrim")].pop(); if (top && top._checkReveal) setTimeout(top._checkReveal, 0); }
   const wish = mode === "wish", stats = mode === "stats";
   document.querySelector(".appbar h1").textContent = wish ? "Önskelista" : stats ? "Statistik" : "Bibliotek";
   $("wishBtn").classList.toggle("on", wish);
@@ -1256,7 +1260,9 @@ function chooseTheme() {
 }
 
 // ---------- Dialoger, snackbar, toast ----------
-function dialog({ title, body, buttons = [], neutral = null, cancelable = true, stacked = false }) {
+// onReveal: anropas när en ruta som legat ovanpå den här stängs och biblioteket har ändrats under tiden
+// (t.ex. en bok som öppnats ur listan och markerats som läst), så att rutan kan ritas om.
+function dialog({ title, body, buttons = [], neutral = null, cancelable = true, stacked = false, onReveal = null }) {
   const scrim = document.createElement("div");
   scrim.className = "scrim";
   const d = document.createElement("div");
@@ -1286,6 +1292,19 @@ function dialog({ title, body, buttons = [], neutral = null, cancelable = true, 
   scrim.dataset.cancelable = cancelable ? "1" : "0";
   if (cancelable) scrim.addEventListener("click", (e) => { if (e.target === scrim) close(); });
   $("phone").appendChild(scrim);
+  if (onReveal) {
+    // Ritas om när den ligger överst och biblioteket har ändrats sedan den ritades – antingen när rutan ovanpå
+    // stängs, eller när ändringen sparas strax efteråt (refreshAll anropar checkReveal).
+    let ver = dataVer, done = false;
+    const check = () => {
+      if (done || !scrim.isConnected) { obs.disconnect(); return; }
+      if ([...document.querySelectorAll("#phone > .scrim")].pop() !== scrim || ver === dataVer) return;
+      done = true; obs.disconnect(); onReveal();
+    };
+    const obs = new MutationObserver(check);
+    obs.observe($("phone"), { childList: true });
+    scrim._checkReveal = check;
+  }
   return { close, el: d };
 }
 
@@ -1708,7 +1727,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
     av = document.createElement("button");
     av.className = "btn-text";
     av.innerHTML = ICON_TIPS + "Författaren: alla böcker och tips";
-    av.onclick = () => { dlg.close(); showTips(book.author.trim()); };
+    av.onclick = () => showTips(book.author.trim()); // bokrutan ligger kvar under författarvyn
     body.appendChild(av);
   }
   // Befintliga böcker: Om boken överst, sedan läst, sedan taggar och därefter övriga uppgifter i vanlig ordning.
@@ -2675,7 +2694,7 @@ function editWish(w, prefill = null) {
     const tb = document.createElement("button");
     tb.className = "btn-text";
     tb.innerHTML = ICON_TIPS + "Tips om författaren";
-    tb.onclick = () => { d.close(); showTips(inA.value.trim()); };
+    tb.onclick = () => showTips(inA.value.trim()); // önskningsrutan ligger kvar under
     body.appendChild(tb);
   }
   const d = dialog({
@@ -2867,7 +2886,7 @@ function showTips(author, refresh = false) {
       r.className = "own-row";
       const st = readState(b);
       r.innerHTML = `<span class="dot ${st === "me" ? "on" : st === "other" ? "other" : ""}">${st === "none" ? ICON_UNREAD : ICON_READ}</span><span class="own-t">${esc(b.title || "Utan titel")}<small>${esc([seriesText(b), b.year ? String(b.year) : "", b.loanTo ? "utlånad till " + b.loanTo : ""].filter(Boolean).join(" · "))}</small></span>`;
-      r.onclick = () => { d.close(); editBook(b); };
+      r.onclick = () => editBook(b);
       own.appendChild(r);
     }
     // Luckor i bokserier: visas som förslag med knapp till önskelistan. Titlarna hämtas från Wikidata när serien finns där,
@@ -2914,7 +2933,7 @@ function showTips(author, refresh = false) {
       const r = document.createElement("button");
       r.className = "own-row";
       r.innerHTML = `<span class="dot wish">♥</span><span class="own-t">${w.title ? esc(w.title) : "<i>hela författarskapet</i>"}${w.gift ? " 🎁" : ""}<small>${esc(w.kind)}</small></span>`;
-      r.onclick = () => { d.close(); editWish(w); };
+      r.onclick = () => editWish(w);
       own.appendChild(r);
     }
   }
@@ -2927,7 +2946,9 @@ function showTips(author, refresh = false) {
     title: displayAuthor(author),
     body,
     neutral: { label: "Uppdatera", action: () => { setTimeout(() => showTips(author, true), 50); } },
-    buttons: [{ label: "Stäng" }]
+    buttons: [{ label: "Stäng" }],
+    // Ligger kvar under en bok/önskning som öppnats härifrån; ritas om om något ändrats.
+    onReveal: () => reopenDialog(d, () => showTips(author))
   });
   const worksBox = body.querySelector(".tips-works"), simBox = body.querySelector(".tips-similar");
 
@@ -2985,11 +3006,12 @@ function showTips(author, refresh = false) {
         badge: own ? "Finns i ditt bibliotek" : "",
         onWish: own || authorWish(s.name) ? null : () => addWish({ author: s.name, note: `Tips via ${author}`, kind: tipKind() }),
         wished: !!authorWish(s.name),
-        onTips: () => { d.close(); showTips(s.name); },
+        onTips: () => showTips(s.name),
         link: "https://www.goodreads.com/search?q=" + encodeURIComponent(s.name).replace(/%20/g, "+")
       }));
     });
   }).catch(() => { simBox.innerHTML = `<p class="muted">Kunde inte hämta liknande författare just nu. Försök igen senare.</p>`; });
+  return d;
 }
 
 function tipItem({ title, sub, badge, onWish, wished, onTips, link }) {
@@ -3548,15 +3570,20 @@ function renderStats() {
     return `<h3>${esc(title)}</h3>` + entries.map(([k, v, extra, fn, sub]) =>
       `<div class="bar-row${fn ? " clickable" : ""}"${act(fn)}><div class="bl">${esc(k)}${sub ? `<small class="bl-sub">${esc(sub)}</small>` : ""}</div><div class="bt"><div class="bf" style="width:${Math.max(2, (100 * v) / max)}%"></div></div><div class="bv">${fmt(v)}${total ? ` <small>${pct(v, total)} %</small>` : ""}${extra ? ` <small>${esc(extra)}</small>` : ""}</div></div>`).join("");
   };
-  // Läsare
-  html += `<h3>Läst per person</h3>` + READERS.map((r) => {
-    const rb = all.filter((b) => (b.readBy || []).includes(r) && !isPartial(b));
-    // Lästa sidor: hela boken för lästa, lästa sidor för delvis lästa.
-    const p = rb.reduce((s, b) => s + (b.pages || 0), 0) + all.filter((b) => isPartial(b) && (b.readBy || []).includes(r)).reduce((s, b) => s + b.pagesRead, 0);
-    return `<div class="bar-row clickable"${act(() => bookListPopup(`Läst av ${r}`, rb))}><div class="bl">${esc(r)}</div><div class="bt"><div class="bf" style="width:${Math.max(2, pct(rb.length, n))}%"></div></div><div class="bv">${pct(rb.length, n)} % <small>${fmt(rb.length)} böcker · ${fmt(p)} s.</small></div></div>`;
-  }).join("") + (() => {
-    const both = all.filter((b) => !isPartial(b) && READERS.every((r) => (b.readBy || []).includes(r))).length;
-    return `<p class="muted small">Båda har läst ${plural(both)}.</p>`;
+  // Läsare: lika långa staplar (fasta kolumner). Procent och stapel räknas per sida: lästa sidor (hela lästa böcker +
+  // lästa sidor i delvis lästa) av bibliotekets sidor inom filtret; böcker utan sidantal räknas inte.
+  // Antal: helt lästa, i parentes helt lästa + delvis lästa (parentesen visas bara om personen har delvis lästa böcker).
+  html += `<h3>Läst per person</h3><div class="readers">` + READERS.map((r) => {
+    const mineR = all.filter((b) => (b.readBy || []).includes(r));
+    const rb = mineR.filter((b) => !isPartial(b)), part = mineR.filter(isPartial);
+    const p = rb.reduce((s, b) => s + (b.pages || 0), 0) + part.reduce((s, b) => s + b.pagesRead, 0);
+    const pp = pages ? Math.round((100 * p) / pages) : 0;
+    return `<div class="rd-row clickable"${act(() => bookListPopup(`Läst av ${r}`, mineR))}><div class="rd-n">${esc(r)}</div>` +
+      `<div class="bt"><div class="bf" style="width:${p ? Math.max(2, Math.min(100, (100 * p) / Math.max(1, pages))) : 0}%"></div></div>` +
+      `<div class="rd-p">${pp} %</div><div class="rd-b">${fmt(rb.length)}${part.length ? ` (${fmt(rb.length + part.length)})` : ""} lästa</div><div class="rd-s">${fmt(p)} s.</div></div>`;
+  }).join("") + `</div>` + (() => {
+    const both = all.filter((b) => !isPartial(b) && READERS.every((r) => (b.readBy || []).includes(r)));
+    return `<p class="muted small rd-both${both.length ? " clickable" : ""}"${both.length ? act(() => bookListPopup("Läst av båda", both)) : ""}>Båda har läst ${plural(both.length)}.</p>`;
   })();
   const count = (fn) => { const m = new Map(); for (const b of all) for (const k of fn(b)) m.set(k, (m.get(k) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0])); };
   html += `<h3>Länder</h3><div class="world-host"></div>`;
@@ -3711,7 +3738,7 @@ function renderBookGroups(body, list, close) {
       r.className = "land-book";
       const st = b.read ? "Läst" : isPartial(b) ? "Delvis" : "";
       r.innerHTML = `<span>${esc(b.title || "(utan titel)")}</span>${b.year ? `<small>${b.year}</small>` : ""}${isBorrowed(b) ? `<small>Inlånad</small>` : ""}${st ? `<small class="lb-read">${st}</small>` : ""}`;
-      r.onclick = () => { close(); editBook(b); };
+      r.onclick = () => editBook(b); // listan ligger kvar under bokrutan
       body.appendChild(r);
     }
   }
@@ -3724,13 +3751,22 @@ function renderSplit(body, list, close) {
   body.insertAdjacentHTML("beforeend", `<h3>Utanför filtret</h3>`);
   renderBookGroups(body, out, close);
 }
+// Ersätter en ruta med en nyritad på samma plats i högen, med samma läge i rullningen.
+function reopenDialog(dlg, open) {
+  const y = dlg.el.querySelector(".body").scrollTop;
+  dlg.close();
+  const n = open();
+  if (n) n.el.querySelector(".body").scrollTop = y;
+}
+// Lista med böcker (t.ex. "Läst av David"). Ligger kvar under när man öppnar en bok ur den och ritas om om något ändrats.
 function bookListPopup(title, list, split = false) {
   const body = document.createElement("div");
   body.className = "land-pop";
-  let dlg;
-  if (list.length) (split ? renderSplit : renderBookGroups)(body, list, () => dlg.close());
+  if (list.length) (split ? renderSplit : renderBookGroups)(body, list);
   else body.innerHTML = `<p class="muted small">Inga böcker.</p>`;
-  dlg = dialog({ title, body, buttons: [{ label: "Stäng" }] });
+  const dlg = dialog({ title, body, buttons: [{ label: "Stäng" }],
+    onReveal: () => reopenDialog(dlg, () => bookListPopup(title, list.map((b) => bookById(b.id)).filter(Boolean), split)) });
+  return dlg;
 }
 // Popup för ett land på kartan: författarna och deras böcker, eller tips om vi inte har något därifrån.
 // Visar alla böcker från landet i biblioteket, oavsett filter; tips bara om biblioteket saknar böcker därifrån.
@@ -3760,7 +3796,7 @@ function countryPopup(code) {
     }
   };
   if (list.length) {
-    renderSplit(body, list, () => dlg.close());
+    renderSplit(body, list);
     const more = document.createElement("button");
     more.className = "btn-text small";
     more.textContent = `Fler tips från ${name}`;
@@ -3771,7 +3807,8 @@ function countryPopup(code) {
     body.appendChild(tipsBox);
     loadTips();
   }
-  dlg = dialog({ title: name, body, buttons: list.length ? [{ label: "Visa i listan", action: () => { selectedCountries.clear(); excludedCountries.clear(); selectedCountries.add(code); setMode("library"); } }, { label: "Stäng" }] : [{ label: "Stäng" }] });
+  dlg = dialog({ title: name, body, onReveal: () => reopenDialog(dlg, () => countryPopup(code)), buttons: list.length ? [{ label: "Visa i listan", action: () => { selectedCountries.clear(); excludedCountries.clear(); selectedCountries.add(code); setMode("library"); } }, { label: "Stäng" }] : [{ label: "Stäng" }] });
+  return dlg;
 }
 
 // ---------- Påminnelse om säkerhetskopia ----------
