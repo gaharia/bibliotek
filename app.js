@@ -252,7 +252,7 @@ $("loginBtn").onclick = async () => {
 function listen() {
   unsubscribe = onSnapshot(booksCol, { includeMetadataChanges: true }, (snap) => {
     books = snap.docs.map((d) => fromDoc(d.id, d.data()));
-    dataVer++;
+    if (snap.docChanges().length) dataVer++; // bara riktiga ändringar, inte när synkstatusen ändras
     syncState = snap.metadata.hasPendingWrites ? "sparar …" : (snap.metadata.fromCache ? (navigator.onLine ? "synkar …" : "offline") : "");
     refreshAll();
     if (!snap.metadata.fromCache) checkBackup();
@@ -271,7 +271,7 @@ function listen() {
 function listenWishes() {
   unsubscribeWishes = onSnapshot(wishCol, (snap) => {
     wishes = snap.docs.map((d) => wishFromDoc(d.id, d.data()));
-    dataVer++;
+    if (snap.docChanges().length) dataVer++;
     refreshAll();
   }, (err) => {
     if (!err || err.code !== "permission-denied") toast("Synkfel (önskelista): " + (err && err.message ? err.message : err));
@@ -1178,26 +1178,35 @@ function startViewDialog() {
     try { localStorage.removeItem(START_KEY); } catch (e) {}
     snackbar("Startvyn återställd till grundinställningen");
   }]);
-  listDialog("Startvy", entries, `Appen öppnar med: ${viewSummary(sv)}${sv.own ? "" : " (grundinställning)"}. Startvyn gäller bara den här telefonen. ”Rensa filter” går tillbaka till den.`);
+  return listDialog("Startvy", entries, `Appen öppnar med: ${viewSummary(sv)}${sv.own ? "" : " (grundinställning)"}. Startvyn gäller bara den här telefonen. ”Rensa filter” går tillbaka till den.`, startViewDialog);
 }
-function listDialog(title, entries, note) {
+// Meny med val (Inställningar, Verktyg, Import/Export, Startvy). Öppnar ett val en ny ruta ligger menyn kvar under,
+// så att bakåt/Stäng går tillbaka hit; menyn ritas då om (raderna visar aktuella inställningar). Annars stängs menyn.
+function listDialog(title, entries, note, reopen = null) {
   const body = document.createElement("div");
   if (note) { const p = document.createElement("p"); p.className = "muted small"; p.textContent = note; body.appendChild(p); }
-  const d = dialog({ title, body, buttons: [{ label: "Stäng" }] });
+  const d = dialog({ title, body, buttons: [{ label: "Stäng" }], revealAlways: !!reopen, onReveal: reopen ? () => reopenDialog(d, reopen) : null });
+  d.el.parentElement.dataset.menu = "1";
   for (const [label, fn, cls] of entries) {
     const b = document.createElement("button");
     b.className = "list-choice" + (cls ? " " + cls : "");
     b.textContent = label;
-    b.onclick = () => { d.close(); fn(); };
+    b.onclick = () => {
+      const n = document.querySelectorAll("#phone > .scrim").length;
+      fn();
+      // Öppnade valet direkt en ny ruta ligger menyn kvar under; annars (t.ex. filväljaren, tema) stängs den som förut.
+      if (document.querySelectorAll("#phone > .scrim").length <= n) { closeMenusBelow(d.el.parentElement); d.close(); }
+    };
     body.appendChild(b);
   }
+  return d;
 }
 function excelDialog() {
   const wish = mode === "wish";
-  listDialog("Import/Export", [
+  return listDialog("Import/Export", [
     [wish ? "Importera önskelista" : "Importera böcker", () => { importTarget = wish ? "wish" : "library"; $("importInput").click(); }],
     [wish ? "Exportera önskelista" : "Exportera biblioteket", wish ? exportWishes : chooseExport],
-  ], wish ? "" : "En export av hela biblioteket får önskelistan som en andra flik.");
+  ], wish ? "" : "En export av hela biblioteket får önskelistan som en andra flik.", excelDialog);
 }
 function toolsDialog() {
   const entries = [
@@ -1209,7 +1218,7 @@ function toolsDialog() {
   const oldOrigin = books.filter((b) => b.tags.some((t) => ORIGINS.includes(t))).length;
   if (oldOrigin) entries.push([`Flytta ursprungstaggar till Ursprung (${oldOrigin})`, migrateOriginTags]);
   entries.push(["Radera alla böcker", confirmDeleteAll, "danger"]);
-  listDialog("Verktyg", entries);
+  return listDialog("Verktyg", entries, null, toolsDialog);
 }
 function settingsDialog() {
   const entries = [
@@ -1218,7 +1227,7 @@ function settingsDialog() {
     ["Tema", chooseTheme],
   ];
   if (user) entries.push([`Logga ut (${user.email})`, () => signOut(auth)]);
-  listDialog("Inställningar", entries);
+  return listDialog("Inställningar", entries, null, settingsDialog);
 }
 // ⋮ sitter till höger om sökrutan (i Statistik på raden "Baserat på …"); menyn öppnas under knappen.
 function toggleMenu(e) {
@@ -1240,7 +1249,7 @@ function choiceDialog(title, opts, current, onPick) {
     const b = document.createElement("button");
     b.className = "list-choice" + (current === k ? " on" : "");
     b.textContent = label;
-    b.onclick = () => { d.close(); onPick(k); };
+    b.onclick = () => { closeMenusBelow(d.el.parentElement); d.close(); onPick(k); };
     body.appendChild(b);
   }
 }
@@ -1262,7 +1271,8 @@ function chooseTheme() {
 // ---------- Dialoger, snackbar, toast ----------
 // onReveal: anropas när en ruta som legat ovanpå den här stängs och biblioteket har ändrats under tiden
 // (t.ex. en bok som öppnats ur listan och markerats som läst), så att rutan kan ritas om.
-function dialog({ title, body, buttons = [], neutral = null, cancelable = true, stacked = false, onReveal = null }) {
+// revealAlways: anropa onReveal varje gång rutan syns igen efter att ha legat under en annan (t.ex. menyer vars rader visar inställningar).
+function dialog({ title, body, buttons = [], neutral = null, cancelable = true, stacked = false, onReveal = null, revealAlways = false }) {
   const scrim = document.createElement("div");
   scrim.className = "scrim";
   const d = document.createElement("div");
@@ -1280,7 +1290,7 @@ function dialog({ title, body, buttons = [], neutral = null, cancelable = true, 
       const el = document.createElement("button");
       el.className = "btn-text";
       el.textContent = b.label;
-      el.onclick = () => { if (b.action && b.action() === false) return; close(); };
+      el.onclick = () => { if (b.action && b.action() === false) return; if (b.action) closeMenusBelow(scrim); close(); };
       return el;
     };
     if (neutral) act.appendChild(mk(neutral));
@@ -1295,10 +1305,11 @@ function dialog({ title, body, buttons = [], neutral = null, cancelable = true, 
   if (onReveal) {
     // Ritas om när den ligger överst och biblioteket har ändrats sedan den ritades – antingen när rutan ovanpå
     // stängs, eller när ändringen sparas strax efteråt (refreshAll anropar checkReveal).
-    let ver = dataVer, done = false;
+    let ver = dataVer, done = false, covered = false;
     const check = () => {
       if (done || !scrim.isConnected) { obs.disconnect(); return; }
-      if ([...document.querySelectorAll("#phone > .scrim")].pop() !== scrim || ver === dataVer) return;
+      if ([...document.querySelectorAll("#phone > .scrim")].pop() !== scrim) { covered = true; return; }
+      if (revealAlways ? !covered : ver === dataVer) return;
       done = true; obs.disconnect(); onReveal();
     };
     const obs = new MutationObserver(check);
@@ -1740,7 +1751,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   const dlg = dialog({
     title: book ? "Redigera bok" : "Ny bok",
     body,
-    neutral: book ? { label: "Ta bort", action: () => confirmDelete(book) } : null,
+    neutral: book ? { label: "Ta bort", action: () => { confirmDelete(book, () => dlg.close()); return false; } } : null,
     buttons: [
       { label: "Avbryt" },
       { label: "Spara", action: () => {
@@ -1800,10 +1811,11 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   });
 }
 
-function confirmDelete(b) {
+// Bekräftelse ovanpå bokrutan: Avbryt går tillbaka till boken, Ta bort stänger även bokrutan (done).
+function confirmDelete(b, done = null) {
   dialog({ body: `Ta bort ”${b.title}”?`, buttons: [
     { label: "Avbryt" },
-    { label: "Ta bort", action: () => { const cur = bookById(b.id); if (cur) commitWithUndo([{ c: "books", id: b.id, b: toData(cur), a: null }], `Tog bort ”${short(cur.title)}”`); } }
+    { label: "Ta bort", action: () => { const cur = bookById(b.id); if (cur) commitWithUndo([{ c: "books", id: b.id, b: toData(cur), a: null }], `Tog bort ”${short(cur.title)}”`); if (done) done(); } }
   ] });
 }
 // Radera alla: först ett obligatoriskt val om säkerhetskopia, sedan en bekräftelse där man skriver RADERA.
@@ -2001,7 +2013,7 @@ function onBarcode(raw) {
   if (existing) {
     dialog({ title: "Boken finns redan", body: `”${existing.title}” av ${existing.author} finns redan i biblioteket.`,
       neutral: { label: "Skanna nästa", action: () => startScan(false) },
-      buttons: [{ label: "Avbryt" }, { label: "Öppna", action: () => editBook(existing) }] });
+      buttons: [{ label: "Avbryt" }, { label: "Öppna", action: () => { editBook(existing); return false; } }] });
     return;
   }
   const prog = progress(`Söker efter ISBN ${isbn} …`);
@@ -2498,10 +2510,15 @@ $("backBtn").onclick = () => setMode("library");
 document.querySelectorAll("#bottomNav button").forEach((b) => { b.onclick = () => { if (mode !== b.dataset.mode) setMode(b.dataset.mode); else $("list").scrollTop = 0; }; });
 // Bakåtknappen (Android): stänger först det som är öppet (ruta, skanner, meny) i stället för att byta vy eller lämna appen.
 // Så länge något är öppet ligger en extra post ("guard") överst i webbläsarens historik; bakåt tar bort den och stänger det översta.
-const overlayOpen = () => !!document.querySelector("#phone > .scrim") || !$("scanner").hidden || $("menu").classList.contains("open");
+const overlayOpen = () => !!document.querySelector("#phone > .scrim") || !$("scanner").hidden || $("menu").classList.contains("open") || selectMode;
 let guardWaits = 0;
 function syncGuard() {
   clearTimeout(guardTimer);
+  // Öppnas något: lägg bakåtsteget direkt, i samma tryck som öppnade rutan. Chrome på Android hoppar annars över
+  // steg som en sida lägger till utan att användaren rört skärmen, och då stänger bakåtknappen hela appen.
+  if (!ignorePop && overlayOpen() && !(history.state && history.state.guard)) {
+    try { history.pushState({ ...(history.state || {}), guard: true }, ""); } catch (e) {}
+  }
   // Vänta ett ögonblick: en ruta som stängs och genast ersätts av en ny ska inte ge två steg i historiken.
   guardTimer = setTimeout(() => {
     // Vänta tills en pågående bakåtnavigering är klar (högst ett par sekunder).
@@ -2515,12 +2532,16 @@ function syncGuard() {
 new MutationObserver(syncGuard).observe($("phone"), { childList: true });
 new MutationObserver(syncGuard).observe($("scanner"), { attributes: true, attributeFilter: ["hidden"] });
 new MutationObserver(syncGuard).observe($("menu"), { attributes: true, attributeFilter: ["class"] });
+new MutationObserver(syncGuard).observe($("selBar"), { attributes: true, attributeFilter: ["hidden"] });
+// Laddas appen om med ett bakåtsteg för en ruta överst i historiken finns ingen ruta längre: ta bort markeringen.
+if (history.state && history.state.guard) { const { guard, ...rest } = history.state; history.replaceState(rest, ""); }
 function closeTopOverlay() {
   const scrims = document.querySelectorAll("#phone > .scrim");
   const top = scrims[scrims.length - 1];
   if (top) { if (top.dataset.cancelable !== "0") top.remove(); return; } // t.ex. "Söker …" kan inte avbrytas
   if (!$("scanner").hidden) { stopScan(); return; }
-  $("menu").classList.remove("open");
+  if ($("menu").classList.contains("open")) { $("menu").classList.remove("open"); return; }
+  if (selectMode) exitSelect(); // Markera flera: bakåt lämnar markeringsläget
 }
 window.addEventListener("popstate", () => {
   if (ignorePop) { ignorePop--; syncGuard(); return; }
@@ -2713,12 +2734,13 @@ function editWish(w, prefill = null) {
           return;
         }
         if (title && ownsTitle(author, title)) {
-          setTimeout(() => dialog({
+          // Frågan läggs ovanpå: Avbryt går tillbaka till rutan, Lägg till ändå stänger båda.
+          dialog({
             title: "Finns redan i biblioteket",
             body: `Du har redan ”${title}” i biblioteket. Vill du ändå lägga den på önskelistan, t.ex. för en annan utgåva?`,
-            buttons: [{ label: "Avbryt" }, { label: "Lägg till ändå", action: () => { if (addWish({ author, title, note, kind, isbn, gift })) toast(`Tillagd på önskelistan (${kind})`); } }]
-          }), 50);
-          return;
+            buttons: [{ label: "Avbryt" }, { label: "Lägg till ändå", action: () => { d.close(); if (addWish({ author, title, note, kind, isbn, gift })) toast(`Tillagd på önskelistan (${kind})`); } }]
+          });
+          return false;
         }
         if (addWish({ author, title, note, kind, isbn, gift })) toast(`Tillagd på önskelistan (${kind})`);
       } }
@@ -3061,7 +3083,7 @@ async function checkIsbn(isbn) {
   if (wish) lines.push(`♥ Står på önskelistan (${wish.kind.toLowerCase()})${wish.gift ? " som presenttips" : ""}`);
   if (!lib && !wish) lines.push(`✗ Finns varken i biblioteket eller på önskelistan.\n\n${what}` + (res ? "" : "\n\nHittade ingen information om boken i de öppna databaserna."));
   const buttons = [];
-  if (lib) buttons.push({ label: "Öppna boken", action: () => editBook(lib) });
+  if (lib) buttons.push({ label: "Öppna boken", action: () => { editBook(lib); return false; } }); // svaret ligger kvar under boken
   else {
     if (!wish) buttons.push({ label: "Lägg på önskelistan", action: () => { setMode("wish"); editWish(null, { ...(res || {}), isbn }); } });
     buttons.push({ label: "Lägg till i biblioteket", action: () => { if (mode !== "library") setMode("library"); scanCheck = false; onBarcode(isbn); } });
@@ -3126,7 +3148,7 @@ function randomBook() {
     `<div class="pick-m">${esc([seriesText(b), b.year ? String(b.year) : "", b.pages ? b.pages + " sidor" : "", b.origin.join(", ")].filter(Boolean).join(" · "))}</div></div>` +
     `<p class="muted small">Slumpat bland ${plural(pool.length)} som ${me ? me + " inte har läst" : "är olästa"} i det som visas nu (utlånade räknas inte).</p>`;
   dialog({ title: "Vad ska jag läsa?", body, neutral: { label: "Slumpa igen", action: () => setTimeout(randomBook, 30) },
-    buttons: [{ label: "Stäng" }, { label: "Öppna", action: () => editBook(b) }] });
+    buttons: [{ label: "Stäng" }, { label: "Öppna", action: () => { editBook(b); return false; } }] });
 }
 
 // ---------- Markera flera: massredigering och tipslista ----------
@@ -3194,7 +3216,7 @@ function massEdit() {
   triChips(body.querySelector(".s-meta"), META, tagState, tagCount);
   triChips(body.querySelector(".s-tags"), others, tagState, tagCount);
   triChips(body.querySelector(".s-origin"), [...new Set([...ORIGINS, ...originCounts().map((x) => x[0])])].sort(collator.compare), oState, oCount);
-  dialog({ title: "Redigera markerade", body, buttons: [{ label: "Avbryt" }, { label: "Granska", action: () => {
+  const me = dialog({ title: "Redigera markerade", body, buttons: [{ label: "Avbryt" }, { label: "Granska", action: () => {
     const typed = splitTagOps(parseTags(body.querySelector(".in-newtags").value));
     const addT = [...[...tagState].filter(([, v]) => v === "add").map(([k]) => k), ...typed.add];
     const remShow = [...[...tagState].filter(([, v]) => v === "remove").map(([k]) => k), ...typed.remove];
@@ -3216,11 +3238,14 @@ function massEdit() {
     const summary = [addT.length ? "Lägg till taggar: " + addT.join(", ") : "", remShow.length ? "Ta bort taggar: " + remShow.join(", ") : "",
       addO.length ? "Lägg till ursprung: " + addO.join(", ") : "", remO.length ? "Ta bort ursprung: " + remO.join(", ") : "",
       lang !== "*" ? "Språk: " + (lang || "–") : ""].filter(Boolean).join("\n");
-    setTimeout(() => dialog({ title: "Granska ändringar", body: `${plural(changes.length)} av ${list.length} markerade ändras.\n\n${summary}`,
+    // Granskningen läggs ovanpå formuläret: Tillbaka går tillbaka till det, Spara stänger båda.
+    dialog({ title: "Granska ändringar", body: `${plural(changes.length)} av ${list.length} markerade ändras.\n\n${summary}`,
       buttons: [{ label: "Tillbaka" }, { label: "Spara", action: () => {
+        me.close();
         commitWithUndo(changes, `Massredigering: ${plural(changes.length)}`);
         exitSelect();
-      } }] }), 30);
+      } }] });
+    return false;
   } }] });
 }
 // Spara med en Ångra-knapp i snackbaren.
@@ -3240,11 +3265,12 @@ function manageTags() {
     const c = document.createElement("button");
     c.className = "chip";
     c.textContent = `${t} (${n})`;
-    c.onclick = () => { d.close(); editTag(t); };
+    c.onclick = () => editTag(t); // tagglistan ligger kvar under
     g.appendChild(c);
   }
   if (!tags.length) g.innerHTML = `<p class="muted">Inga taggar ännu.</p>`;
-  const d = dialog({ title: "Hantera taggar", body, buttons: [{ label: "Stäng" }] });
+  const d = dialog({ title: "Hantera taggar", body, buttons: [{ label: "Stäng" }], onReveal: () => reopenDialog(d, manageTags) });
+  return d;
 }
 function editTag(tag) {
   const hit = books.filter((b) => b.tags.includes(tag));
@@ -3275,11 +3301,14 @@ function editTag(tag) {
     if (/[,;|]/.test(v)) { toast("En tagg kan inte innehålla , ; eller |"); return false; }
     if (META.some((m) => m.toLowerCase() === v.toLowerCase())) { toast("Det namnet är en metatagg"); return false; }
     const exists = tagCounts().some(([x]) => x.toLowerCase() === v.toLowerCase() && x !== tag);
-    setTimeout(() => dialog({ body: exists ? `Slå ihop ”${tag}” med den befintliga taggen ”${v}” på ${plural(hit.length)}?` : `Byt namn på ”${tag}” till ”${v}” på ${plural(hit.length)}?`,
-      buttons: [{ label: "Avbryt" }, { label: exists ? "Slå ihop" : "Byt namn", action: () => run(v) }] }), 30);
+    // Bekräftelsen läggs ovanpå: Avbryt går tillbaka till taggen, bekräftat stänger båda.
+    dialog({ body: exists ? `Slå ihop ”${tag}” med den befintliga taggen ”${v}” på ${plural(hit.length)}?` : `Byt namn på ”${tag}” till ”${v}” på ${plural(hit.length)}?`,
+      buttons: [{ label: "Avbryt" }, { label: exists ? "Slå ihop" : "Byt namn", action: () => { td.close(); run(v); } }] });
+    return false;
   } });
-  dialog({ title: `Tagg: ${tag}`, body, neutral: meta ? null : { label: "Ta bort", action: () => {
-    setTimeout(() => dialog({ body: `Ta bort taggen ”${tag}” från ${plural(hit.length)}? Böckerna finns kvar.`, buttons: [{ label: "Avbryt" }, { label: "Ta bort", action: () => run("") }] }), 30);
+  const td = dialog({ title: `Tagg: ${tag}`, body, neutral: meta ? null : { label: "Ta bort", action: () => {
+    dialog({ body: `Ta bort taggen ”${tag}” från ${plural(hit.length)}? Böckerna finns kvar.`, buttons: [{ label: "Avbryt" }, { label: "Ta bort", action: () => { td.close(); run(""); } }] });
+    return false;
   } }, buttons });
 }
 
@@ -3750,6 +3779,12 @@ function renderSplit(body, list, close) {
   if (inF.length) { body.insertAdjacentHTML("beforeend", `<h3>Inom filtret</h3>`); renderBookGroups(body, inF, close); }
   body.insertAdjacentHTML("beforeend", `<h3>Utanför filtret</h3>`);
   renderBookGroups(body, out, close);
+}
+// Slutförs något i en ruta som ligger direkt ovanpå en meny (Inställningar, Verktyg, Import/Export, Startvy) stängs
+// menyerna under också – man är klar. Avbryt, Stäng och bakåt går däremot bara tillbaka ett steg.
+function closeMenusBelow(scrim) {
+  let prev = scrim && scrim.previousElementSibling;
+  while (prev && prev.classList.contains("scrim") && prev.dataset.menu === "1") { const p = prev.previousElementSibling; prev.remove(); prev = p; }
 }
 // Ersätter en ruta med en nyritad på samma plats i högen, med samma läge i rullningen.
 function reopenDialog(dlg, open) {
