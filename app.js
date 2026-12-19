@@ -75,7 +75,11 @@ function invertOne(a) {
 }
 // Organisationer, band och föreningar vänds inte ("Föreningen Arbetarskrivare", "The Clash").
 const ORG_RE = /^(the|föreningen|förbundet|sällskapet|kollektivet|kommittén|institutet|förlaget|partiet)\s|(förening|förbund|organisation(en)?|partiet|kollektiv(et)?|kommitté(n)?|institut(et)?|förlag(et)?|sällskap(et)?|akademi(en)?|fackförbund(et)?)$/i;
-const isOrg = (a) => ORG_RE.test(a.trim());
+// Författare med kön Organisation (X) i biblioteket räknas också som organisationer, även när namnet inte
+// matchar ORG_RE ("Arbetshistoriska seminariet", "Ung Vänster"). Byggs om vid varje synk.
+let orgNames = new Set();
+const updateOrgNames = () => { orgNames = new Set(books.filter((b) => b.gender === "X" && !(b.genders || []).slice(1).some(Boolean)).map((b) => normName(String(b.author || "").trim())).filter(Boolean)); };
+const isOrg = (a) => ORG_RE.test(a.trim()) || orgNames.has(normName(a.trim()));
 function displayAuthor(name) {
   const [a, ed] = splitEditor(String(name || "").trim().replace(/\s+/g, " "));
   if (!a) return ed;
@@ -252,6 +256,7 @@ $("loginBtn").onclick = async () => {
 function listen() {
   unsubscribe = onSnapshot(booksCol, { includeMetadataChanges: true }, (snap) => {
     books = snap.docs.map((d) => fromDoc(d.id, d.data()));
+    updateOrgNames();
     if (snap.docChanges().length) dataVer++; // bara riktiga ändringar, inte när synkstatusen ändras
     syncState = snap.metadata.hasPendingWrites ? "sparar …" : (snap.metadata.fromCache ? (navigator.onLine ? "synkar …" : "offline") : "");
     refreshAll();
