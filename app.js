@@ -333,7 +333,8 @@ const isBorrowed = (b) => !!b.borrowedFrom;
 // men de lästa sidorna räknas med.
 const isPartial = (b) => !b.read && b.pagesRead > 0;
 // ---------- Samlingar ----------
-// En del är en post vars titel slutar med "(i X)" där X är titeln på en samlingspost (författare "Antologi" m.fl.).
+// En del är en post vars titel slutar med "(i X)" där X är titeln på en samlingspost: författare "Antologi" m.fl.,
+// eller samma författare som delen (samlingsvolym med en författare, t.ex. "Gorgias (i Skrifter, del 2)" under Platon).
 // Delar räknas inte som egna böcker i statistiken (samlingen räknas), men syns under sina författare.
 // Sista "(i …)" i titeln; samlingens namn får själv innehålla parenteser: "Text (i Samling (del 2))".
 const PART_RE = /\s*\(i ((?:(?!\(i ).)+)\)\s*$/;
@@ -341,20 +342,27 @@ const colKey = (t) => String(t || "").trim().toLowerCase().replace(/\s+/g, " ");
 let colCache = { books: null };
 function colIndex() {
   if (colCache.books === books) return colCache;
-  const byTitle = new Map(), parts = new Map(), partOf = new Map();
-  for (const b of books) if (ANTHOLOGY.includes(normName(b.author)) && !PART_RE.test(b.title)) byTitle.set(colKey(b.title), b);
+  const byTitle = new Map(), own = new Map(), parts = new Map(), partOf = new Map();
+  for (const b of books) {
+    if (PART_RE.test(b.title)) continue;
+    const k = colKey(b.title);
+    if (ANTHOLOGY.includes(normName(b.author))) byTitle.set(k, b);
+    else { if (!own.has(k)) own.set(k, []); own.get(k).push(b); }
+  }
   for (const b of books) {
     const m = b.title.match(PART_RE);
-    const c = m && byTitle.get(colKey(m[1]));
+    const c = m && colLookup(byTitle, own, colKey(m[1]), b.author);
     if (!c || c.id === b.id) continue;
     partOf.set(b.id, c);
     if (!parts.has(c.id)) parts.set(c.id, []);
     parts.get(c.id).push(b);
   }
-  colCache = { books, byTitle, parts, partOf };
+  colCache = { books, byTitle, own, parts, partOf };
   return colCache;
 }
-const colForTitle = (t) => { const m = String(t || "").match(PART_RE); return (m && colIndex().byTitle.get(colKey(m[1]))) || null; };
+// Antologi med titeln först, annars en post med titeln och samma författare som delen.
+const colLookup = (byTitle, own, key, author) => byTitle.get(key) || (own.get(key) || []).find((c) => sameAuthor(c.author, author)) || null;
+const colForBook = (x) => { const m = String(x.title || "").match(PART_RE); if (!m) return null; const ix = colIndex(); return colLookup(ix.byTitle, ix.own, colKey(m[1]), x.author); };
 const collectionOf = (b) => colIndex().partOf.get(b.id) || null;
 const isPart = (b) => colIndex().partOf.has(b.id);
 // Delarna i innehållsordning: efter sidan i anteckningen ("s. 13–62"), annars efter titel.
@@ -403,7 +411,7 @@ function collectionSync(changes) {
     const cur = bookById(ch.id);
     const st = ch.a === null ? null : cur ? { ...cur, ...ch.a } : fromDoc(ch.id, ch.a);
     after.set(ch.id, st);
-    for (const x of [cur, st]) { const c = x && colForTitle(x.title); if (c) touched.set(c.id, c); }
+    for (const x of [cur, st]) { const c = x && colForBook(x); if (c) touched.set(c.id, c); }
     if (cur && isCollection(cur)) touched.set(cur.id, cur);
   }
   const out = [];
@@ -411,7 +419,8 @@ function collectionSync(changes) {
     if (after.has(cid) && after.get(cid) === null) continue;
     const c = after.get(cid) || c0, key = colKey(c.title);
     const ids = new Set([...(colIndex().parts.get(cid) || []).map((p) => p.id), ...[...after.keys()]]);
-    const inCol = (p) => { const m = p && p.id !== cid && p.title.match(PART_RE); return !!m && colKey(m[1]) === key; };
+    const anth = ANTHOLOGY.includes(normName(c.author));
+    const inCol = (p) => { const m = p && p.id !== cid && p.title.match(PART_RE); return !!m && colKey(m[1]) === key && (anth || sameAuthor(p.author, c.author)); };
     let parts = [...ids].map((id) => (after.has(id) ? after.get(id) : bookById(id))).filter(inCol);
     // Läst-status satt direkt på samlingen (Redigera markerade, Excel-import) utan att texterna ändras:
     // för den vidare till texterna, så att den inte skrivs över av omräkningen.
@@ -1392,7 +1401,7 @@ function checkCollections() {
   const body = document.createElement("div");
   body.className = "land-pop";
   if (!bad.length) body.innerHTML = `<p class="muted small">Alla ${colIndex().partOf.size} texter hör till en samling. Inget att åtgärda.</p>`;
-  if (orphan.length) { body.insertAdjacentHTML("beforeend", `<h3>Samlingen hittas inte (${orphan.length})</h3><p class="muted small">Titeln slutar med ”(i …)” men det finns ingen samling (författare Antologi) med det namnet. Rätta namnet i texten eller i samlingen.</p>`); renderBookGroups(body, orphan); }
+  if (orphan.length) { body.insertAdjacentHTML("beforeend", `<h3>Samlingen hittas inte (${orphan.length})</h3><p class="muted small">Titeln slutar med ”(i …)” men det finns ingen samling med det namnet (författare Antologi eller samma författare som texten). Rätta namnet i texten eller i samlingen.</p>`); renderBookGroups(body, orphan); }
   if (loose.length) { body.insertAdjacentHTML("beforeend", `<h3>Saknar ”(i …)” (${loose.length})</h3><p class="muted small">Har samma titel som en samling men en person som författare. Troligen en text i samlingen som saknar ”(i Samlingens namn)” i titeln. Den räknas därför som en egen bok.</p>`); renderBookGroups(body, loose); }
   const dlg = dialog({ title: "Kontrollera samlingar", body, buttons: [{ label: "Stäng" }], onReveal: () => reopenDialog(dlg, checkCollections) });
   return dlg;
