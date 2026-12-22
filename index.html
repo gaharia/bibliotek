@@ -418,6 +418,34 @@
   .pr-of { font-size: 14px; color: var(--on-variant); margin-top: 8px; white-space: nowrap; min-width: 4.6em; font-variant-numeric: tabular-nums; }
   .pr-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--divider); overflow: hidden; margin-top: 8px; }
   .pr-bar[hidden] { display: none; }
+  .pr-rows[hidden] { display: none; }
+  /* Läslista */
+  .ql { padding: 0 16px 24px; }
+  .ql .segmented { margin: 0; }
+  .ql .segmented button, .pick-len button { height: 32px; padding: 0 12px; font-size: 13px; }
+  .ql-sp { flex: 1; }
+  .ql h3 { font-size: 13px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--primary); margin: 16px 0 6px; }
+  .ql-head { display: flex; align-items: center; gap: 8px; margin: 16px 0 6px; min-height: 28px; }
+  .ql-head h3 { margin: 0; }
+  .ql-head .small { flex: 1; margin: 0; }
+  .ql-tip { background: var(--surface-2); border-radius: 12px; padding: 10px 12px 4px; margin: 0 0 8px; }
+  .ql-tip p { margin: 4px 0 0; font-size: 14px; font-style: italic; }
+  .ql-open { display: block; width: 100%; border: 0; background: none; padding: 0; font: inherit; text-align: left; color: var(--on-surface); cursor: pointer; }
+  .ql-open b { font-weight: 500; } .ql-open small, .ql-hit small { display: block; font-size: 12px; color: var(--on-variant); font-weight: 400; }
+  .ql-act { margin-left: -12px; }
+  .q-row { padding: 6px 0; border-bottom: 1px solid var(--divider); background: var(--surface); }
+  .q-n { width: 24px; flex-shrink: 0; font-size: 13px; color: var(--on-variant); font-variant-numeric: tabular-nums; }
+  .q-row .icon-btn { width: 40px; }
+  .q-grip { color: var(--grey); touch-action: none; cursor: grab; }
+  .q-row.drag { position: relative; z-index: 2; box-shadow: 0 4px 16px rgba(0,0,0,.35); border-radius: 8px; }
+  .ql-hit { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-bottom: 1px solid var(--divider); background: none; padding: 10px 0; font: inherit; font-size: 15px; text-align: left; color: var(--on-surface); cursor: pointer; }
+  .ql-hit span { flex: 1; min-width: 0; } .ql-hit b { font-weight: 500; }
+  .ql-hit i { width: 32px; text-align: center; font-style: normal; font-size: 20px; color: var(--primary); }
+  .pick-len { margin: 0 auto 8px; display: flex; width: max-content; }
+  .pick-q .who { justify-content: center; margin: 4px 0 12px; }
+  .pick-au { margin-top: 12px; }
+  .pick-au .ab-head { font-size: 16px; color: var(--on-surface); margin: 0 0 6px; }
+  .pick-box .ab-link { font-size: 13px; color: var(--primary); }
   .pr-bar i { display: block; height: 100%; background: var(--primary); }
   .g-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--on-variant); margin: 0 0 6px; }
   .g-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
@@ -517,9 +545,10 @@
   <div class="list" id="list"></div>
 
 
-  <!-- Navigering längst ner: Böcker / Önskelista / Statistik -->
+  <!-- Navigering längst ner: Böcker / Läslista / Önskelista / Statistik -->
   <nav class="bottomnav" id="bottomNav" aria-label="Vyer">
     <button data-mode="library" class="on"><span class="nv-ic"><svg viewBox="0 0 24 24"><path d="M4 4h2v16H4zM8 4h3v16H8zM13 5.2l1.9-.6 4.8 15.2-1.9.6z"/></svg></span>Böcker</button>
+    <button data-mode="queue"><span class="nv-ic"><svg viewBox="0 0 24 24"><path d="M4 5h11v2H4zM4 10h11v2H4zM4 15h7v2H4zM17 11h4v10l-3.5-2.4L14 21V11z"/></svg><b class="nv-badge" id="queueCount"></b></span>Läslista</button>
     <button data-mode="wish"><span class="nv-ic"><svg viewBox="0 0 24 24"><path d="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z"/></svg><b class="nv-badge" id="wishCount"></b></span>Önskelista</button>
     <button data-mode="stats"><span class="nv-ic"><svg viewBox="0 0 24 24"><path d="M4 20V10h4v10zm6 0V4h4v16zm6 0v-7h4v7z"/></svg></span>Statistik</button>
   </nav>
