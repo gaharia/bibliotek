@@ -2092,7 +2092,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   const dlg = dialog({
     title: book ? "Redigera bok" : "Ny bok",
     body,
-    neutral: book ? { label: "Ta bort", action: () => { confirmDelete(book, () => dlg.close()); return false; } } : null,
+    neutral: book ? { label: "Radera boken", action: () => { confirmDelete(book, () => dlg.close()); return false; } } : null,
     buttons: [
       { label: "Avbryt" },
       { label: "Spara", action: () => {
@@ -2168,11 +2168,14 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
 }
 
 // Bekräftelse ovanpå bokrutan: Avbryt går tillbaka till boken, Ta bort stänger även bokrutan (done).
+// Ligger boken i den egna läslistan erbjuds också att bara ta bort den därifrån.
 function confirmDelete(b, done = null) {
+  const onlyQueue = inQueue(b.id) && !listsDenied ? [{ label: "Bara från läslistan", action: () => { queueRemove(b); if (done) done(); } }] : [];
   if (isCollection(b)) {
     const parts = partsOf(b);
-    dialog({ body: `Ta bort samlingen ”${b.title}”?\n\nDen har ${parts.length} texter. Tas bara samlingen bort blir texterna kvar som egna böcker.`, stacked: true, buttons: [
+    dialog({ body: `Ta bort samlingen ”${b.title}” från appen?\n\nDen har ${parts.length} texter. Tas bara samlingen bort blir texterna kvar som egna böcker.`, stacked: true, buttons: [
       { label: "Avbryt" },
+      ...onlyQueue,
       { label: "Bara samlingen", action: () => { const cur = bookById(b.id); if (cur) commitWithUndo([{ c: "books", id: b.id, b: toData(cur), a: null }], `Tog bort samlingen ”${short(cur.title)}”`); if (done) done(); } },
       { label: `Samlingen och ${parts.length} texter`, action: () => {
         const ids = [b.id, ...parts.map((p) => p.id)];
@@ -2183,9 +2186,10 @@ function confirmDelete(b, done = null) {
     ] });
     return;
   }
-  dialog({ body: `Ta bort ”${b.title}”?`, buttons: [
+  dialog({ body: `Ta bort ”${b.title}” från appen?\n\nBoken försvinner ur biblioteket för er båda.`, stacked: onlyQueue.length > 0, buttons: [
     { label: "Avbryt" },
-    { label: "Ta bort", action: () => { const cur = bookById(b.id); if (cur) commitWithUndo([{ c: "books", id: b.id, b: toData(cur), a: null }], `Tog bort ”${short(cur.title)}”`); if (done) done(); } }
+    ...onlyQueue,
+    { label: "Ta bort från appen", action: () => { const cur = bookById(b.id); if (cur) commitWithUndo([{ c: "books", id: b.id, b: toData(cur), a: null }], `Tog bort ”${short(cur.title)}”`); if (done) done(); } }
   ] });
 }
 // Radera alla: först ett obligatoriskt val om säkerhetskopia, sedan en bekräftelse där man skriver RADERA.
@@ -3615,6 +3619,7 @@ function randomBook() {
 // Var och en har en egen kö (den andras går bara att titta på) och kan tipsa den andra om böcker i biblioteket.
 let queueOther = false;   // visar den andras lista
 let queueDrag = false;    // en bok dras just nu: rita inte om listan
+const ICON_CLOSE = '<svg viewBox="0 0 24 24"><path d="M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z"/></svg>';
 const ICON_GRIP = '<svg viewBox="0 0 24 24"><path d="M4,8h16v2H4zM4,14h16v2H4z"/></svg>';
 const myList = () => (user && lists.find((l) => l.id === user.uid)) || { id: "", reader: "", queue: [] };
 const otherReader = (me = currentReader()) => READERS.find((r) => r !== me) || "";
@@ -3725,10 +3730,12 @@ function queueRow({ q, b }, i, mine) {
   row.dataset.id = b.id;
   row.innerHTML = `<span class="q-n">${i + 1}</span><div class="txt"><div class="t">${esc(b.title || "Utan titel")}</div>` +
     `<div class="m">${esc([displayAuthor(b.author), b.pages ? b.pages + " s." : "", b.loanTo ? `utlånad till ${b.loanTo}` : "", q.from ? `tips från ${q.from}` : ""].filter(Boolean).join(" · "))}</div></div>` +
-    (mine ? readButton(b) + `<button class="icon-btn q-grip" aria-label="Flytta ${esc(b.title)}: dra, eller använd piltangenterna" title="Dra för att flytta">${ICON_GRIP}</button>` : "");
+    (mine ? readButton(b) + `<button class="icon-btn q-del" aria-label="Ta bort ${esc(b.title)} från läslistan" title="Ta bort från läslistan">${ICON_CLOSE}</button><button class="icon-btn q-grip" aria-label="Flytta ${esc(b.title)}: dra, eller använd piltangenterna" title="Dra för att flytta">${ICON_GRIP}</button>` : "");
   row.onclick = () => editBook(b);
   const rb = row.querySelector(".read-btn");
   if (rb) rb.onclick = (e) => { e.stopPropagation(); toggleRead(b); };
+  const x = row.querySelector(".q-del");
+  if (x) x.onclick = (e) => { e.stopPropagation(); queueRemove(b); };
   const g = row.querySelector(".q-grip");
   if (g) wireGrip(g, row);
   return row;
