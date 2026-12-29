@@ -19,6 +19,7 @@ const ICON_OPEN = '<svg viewBox="0 0 24 24"><path d="M19,19H5V5h7V3H5c-1.11,0 -2
 const ICON_TIPS = '<svg viewBox="0 0 24 24"><path d="M9,21c0,0.55 0.45,1 1,1h4c0.55,0 1,-0.45 1,-1v-1L9,20v1zM12,2C8.14,2 5,5.14 5,9c0,2.38 1.19,4.47 3,5.74L8,17c0,0.55 0.45,1 1,1h6c0.55,0 1,-0.45 1,-1v-2.26c1.81,-1.27 3,-3.36 3,-5.74 0,-3.86 -3.14,-7 -7,-7z"/></svg>';
 const ICON_BOUGHT = '<svg viewBox="0 0 24 24"><path d="M4,6H2v14c0,1.1 0.9,2 2,2h14v-2H4V6zM20,2H8C6.9,2 6,2.9 6,4v12c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM19,11h-4v4h-2v-4H9V9h4V5h2v4h4v2z"/></svg>';
 const ICON_PLUS = '<svg viewBox="0 0 24 24"><path d="M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>';
+const ICON_DOTS = '<svg viewBox="0 0 24 24"><path d="M12,8c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM12,16c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z"/></svg>';
 const ICON_DELETE = '<svg viewBox="0 0 24 24"><path d="M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z"/></svg>';
 const ICON_BOX = '<svg viewBox="0 0 24 24"><path d="M19,5v14H5V5h14m0,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2z"/></svg>';
 const ICON_BOX_ON = '<svg viewBox="0 0 24 24"><path d="M19,3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.11,0 2,-0.9 2,-2V5c0,-1.1 -0.89,-2 -2,-2zM10,17l-5,-5 1.41,-1.41L10,14.17l7.59,-7.59L19,8l-9,9z"/></svg>';
@@ -193,7 +194,7 @@ if (darkQuery) {
 applyTheme();
 
 // ---------- Firebase ----------
-let app, auth, db, booksCol, wishCol, logCol, listsCol, tipsCol;
+let app, auth, db, booksCol, wishCol, logCol, listsCol, tipsCol, settingsCol = null;
 let lists = [], bookTips = [], listsDenied = false, listsReady = false, unsubscribeLists = null; // läslistor (en per konto) och tips till varandra
 let unsubscribe = null;
 let unsubscribeWishes = null;
@@ -201,6 +202,8 @@ let wishes = [];
 let mode = "library"; // "library" eller "wish"
 let user = null;
 let books = [];
+let returned = [];                  // inlånade böcker som lämnats tillbaka: syns bara i Min läsning och under Verktyg
+let shelfCfg = { on: false, rooms: [] }, shelvesReady = false, shelvesDenied = false, unsubscribeSettings = null; // rum och hyllor (Inställningar → Hyllor)
 let syncState = "";
 
 function firebaseConfigured() {
@@ -230,15 +233,17 @@ function startFirebase() {
   logCol = collection(db, "log");
   listsCol = collection(db, "lists");
   tipsCol = collection(db, "tips");
+  settingsCol = collection(db, "settings");
 
   onAuthStateChanged(auth, (u) => {
     user = u;
     if (unsubscribe) { unsubscribe(); unsubscribe = null; }
     if (unsubscribeWishes) { unsubscribeWishes(); unsubscribeWishes = null; }
     if (unsubscribeLists) { unsubscribeLists(); unsubscribeLists = null; }
-    lists = []; bookTips = []; listsReady = false;
+    if (unsubscribeSettings) { unsubscribeSettings(); unsubscribeSettings = null; }
+    lists = []; bookTips = []; listsReady = false; shelfCfg = { on: false, rooms: [] }; shelvesReady = false;
     if (!u) {
-      books = [];
+      books = []; returned = [];
       wishes = [];
       showLogin("Logga in för att se ert gemensamma bibliotek.", true);
       return;
@@ -260,7 +265,8 @@ $("loginBtn").onclick = async () => {
 
 function listen() {
   unsubscribe = onSnapshot(booksCol, { includeMetadataChanges: true }, (snap) => {
-    books = snap.docs.map((d) => fromDoc(d.id, d.data()));
+    const all = snap.docs.map((d) => fromDoc(d.id, d.data()));
+    books = all.filter((b) => !b.returned); returned = all.filter((b) => b.returned);
     updateOrgNames();
     if (snap.docChanges().length) dataVer++; // bara riktiga ändringar, inte när synkstatusen ändras
     syncState = snap.metadata.hasPendingWrites ? "sparar …" : (snap.metadata.fromCache ? (navigator.onLine ? "synkar …" : "offline") : "");
@@ -268,6 +274,7 @@ function listen() {
     if (!snap.metadata.fromCache) checkBackup();
     if (!unsubscribeWishes) listenWishes();
     if (!unsubscribeLists) listenLists();
+    if (!unsubscribeSettings) listenSettings();
   }, async (err) => {
     if (err && err.code === "permission-denied") {
       const email = user ? user.email : "";
@@ -315,6 +322,120 @@ function listenLists() {
   }, (err) => { if (!err || err.code !== "permission-denied") denied(err); });
   unsubscribeLists = () => { a(); b(); };
 }
+// ---------- Hyllor ----------
+// Rum och hyllor delas av båda: settings/shelves { on, rooms: [{ id, name, shelves: [{ id, name }] }] }.
+// Boken sparar hyllans id i fältet shelf (eller rummets id om ingen hylla valts), så ett namnbyte rör inga böcker.
+function listenSettings() {
+  unsubscribeSettings = onSnapshot(settingsCol, { includeMetadataChanges: true }, (snap) => {
+    shelvesDenied = false;
+    const d = snap.docs.find((x) => x.id === "shelves"), x = d ? d.data() || {} : {};
+    const item = (o) => ({ id: String(o.id), name: String(o.name || "") });
+    shelfCfg = { on: !!x.on, rooms: (Array.isArray(x.rooms) ? x.rooms : []).filter((o) => o && o.id)
+      .map((o) => ({ ...item(o), shelves: (Array.isArray(o.shelves) ? o.shelves : []).filter((h) => h && h.id).map(item) })) };
+    if (!snap.metadata.fromCache || d) shelvesReady = true;
+    if (snap.docChanges().length) refreshAll();
+  }, (err) => {
+    if (err && err.code === "permission-denied") { shelvesDenied = true; shelfCfg = { on: false, rooms: [] }; }
+    else toast("Synkfel (hyllor): " + (err && err.message ? err.message : err));
+  });
+}
+function saveShelves(next) {
+  if (!shelvesReady) { toast("Hyllorna har inte hämtats ännu – försök igen när du har uppkoppling"); return false; }
+  shelfCfg = next;
+  setDoc(doc(settingsCol, "shelves"), { on: next.on, rooms: next.rooms, at: Date.now() }).catch(writeFailed);
+  refreshAll();
+  return true;
+}
+const newShelfId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+// Var en bok står: { room, shelf } (shelf saknas om bara rummet är valt), eller null.
+function shelfPlace(id) {
+  if (id) for (const room of shelfCfg.rooms) {
+    if (room.id === id) return { room, shelf: null };
+    const shelf = room.shelves.find((h) => h.id === id);
+    if (shelf) return { room, shelf };
+  }
+  return null;
+}
+const shelfName = (id, sep = " / ") => { const p = shelfPlace(id); return !p ? "" : p.room.name + (p.shelf ? sep + p.shelf.name : ""); };
+const shelfOf = (b) => (collectionOf(b) || b).shelf; // en text står där dess samling står
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const cloneShelves = () => JSON.parse(JSON.stringify(shelfCfg));
+// Lägger till ett rum eller en hylla. done får det nya id:t.
+function addShelfDialog(roomId, done) {
+  const room = shelfCfg.rooms.find((x) => x.id === roomId), f = field(room ? "Hyllans namn" : "Rummets namn", "", 'maxlength="60"'), inp = f.querySelector("input");
+  dialog({ title: room ? `Ny hylla i ${room.name}` : "Nytt rum", body: f, buttons: [{ label: "Avbryt" }, { label: "Lägg till", action: () => {
+    const name = inp.value.trim(), next = cloneShelves(), list = room ? next.rooms.find((x) => x.id === roomId).shelves : next.rooms;
+    if (!name) { toast("Skriv ett namn"); return false; }
+    if (list.some((x) => sameName(x.name, name))) { toast(`”${name}” finns redan`); return false; }
+    if (list.length >= 50) { toast("Högst 50"); return false; }
+    const id = newShelfId(room ? "h" : "r");
+    list.push(room ? { id, name } : { id, name, shelves: [] });
+    if (!saveShelves(next)) return false;
+    done(id);
+  } }] });
+  setTimeout(() => inp.focus(), 50);
+}
+// Byt namn på eller ta bort ett rum eller en hylla.
+function editShelfDialog(id, done) {
+  const p = shelfPlace(id), cur = p.shelf || p.room, f = field(p.shelf ? "Hyllans namn" : "Rummets namn", cur.name, 'maxlength="60"'), inp = f.querySelector("input");
+  const ids = p.shelf ? [id] : [id, ...p.room.shelves.map((h) => h.id)], hit = [...books, ...returned].filter((b) => ids.includes(b.shelf));
+  const d = dialog({ title: p.shelf ? "Hylla" : "Rum", body: f, neutral: { label: "Ta bort", action: () => {
+    dialog({ body: `Ta bort ${p.shelf ? "hyllan" : "rummet"} ”${cur.name}”${!p.shelf && p.room.shelves.length ? " och dess hyllor" : ""}?\n\n${hit.length ? `${plural(hit.length)} blir utan hylla. ` : ""}Böckerna finns kvar i biblioteket.`, buttons: [
+      { label: "Avbryt" }, { label: "Ta bort", action: () => {
+        const next = cloneShelves();
+        if (p.shelf) { const rm = next.rooms.find((x) => x.id === p.room.id); rm.shelves = rm.shelves.filter((h) => h.id !== id); } else next.rooms = next.rooms.filter((x) => x.id !== id);
+        if (!saveShelves(next)) return;
+        commit(hit.map((b) => bookChange(b.id, { shelf: "" })), `Tog bort ${p.shelf ? "hyllan" : "rummet"} ”${short(cur.name)}”`);
+        d.close(); done();
+      } }] });
+    return false;
+  } }, buttons: [{ label: "Avbryt" }, { label: "Spara", action: () => {
+    const name = inp.value.trim(), next = cloneShelves(), list = p.shelf ? next.rooms.find((x) => x.id === p.room.id).shelves : next.rooms;
+    if (!name) { toast("Skriv ett namn"); return false; }
+    if (list.some((x) => x.id !== id && sameName(x.name, name))) { toast(`”${name}” finns redan`); return false; }
+    list.find((x) => x.id === id).name = name;
+    if (!saveShelves(next)) return false;
+    done();
+  } }] });
+}
+function shelvesDialog() {
+  const body = document.createElement("div");
+  const dots = (id, name) => `<button type="button" class="icon-btn" data-edit="${esc(id)}" aria-label="Ändra ${esc(name)}" title="Byt namn eller ta bort">${ICON_DOTS}</button>`;
+  const at = (ids) => books.filter((b) => !isPart(b) && ids.includes(b.shelf));
+  const draw = () => {
+    body.innerHTML = shelvesDenied ? `<p class="muted small">Hyllor är inte påslagna i databasen ännu. Databasreglerna i Firebase behöver uppdateras.</p>`
+      : `<div class="sh-on"><span>Använd hyllor</span><div class="segmented"><button type="button" data-on=""${shelfCfg.on ? "" : ' class="on"'}>Av</button><button type="button" data-on="1"${shelfCfg.on ? ' class="on"' : ""}>På</button></div></div>` +
+        `<p class="muted small">Gäller för er båda. Stängs det av göms hyllorna, men inget raderas.</p>` + (!shelfCfg.on ? "" :
+        shelfCfg.rooms.map((m) => `<div class="sh-room"><h3>${esc(m.name)}</h3><button type="button" class="sh-n" data-list="${esc(m.id)}" aria-label="Visa böckerna i ${esc(m.name)}">${at([m.id, ...m.shelves.map((h) => h.id)]).length}</button>${dots(m.id, m.name)}</div>` +
+          m.shelves.map((h) => `<div class="sh-row"><button type="button" class="sh-name" data-list="${esc(h.id)}">${esc(h.name)}</button><small>${at([h.id]).length}</small>${dots(h.id, h.name)}</div>`).join("") +
+          `<button type="button" class="btn-text small sh-add" data-add="${esc(m.id)}">+ Lägg till hylla</button>`).join("") +
+        `<button type="button" class="btn-text sh-add sh-addroom" data-add="">+ Lägg till rum</button>`);
+    body.querySelectorAll("[data-on]").forEach((b) => { b.onclick = () => { if (saveShelves({ ...cloneShelves(), on: !!b.dataset.on })) draw(); }; });
+    body.querySelectorAll("[data-add]").forEach((b) => { b.onclick = () => addShelfDialog(b.dataset.add, draw); });
+    body.querySelectorAll("[data-edit]").forEach((b) => { b.onclick = () => editShelfDialog(b.dataset.edit, draw); });
+    body.querySelectorAll("[data-list]").forEach((b) => { b.onclick = () => { const p = shelfPlace(b.dataset.list); if (p) bookListPopup(shelfName(b.dataset.list), at(p.shelf ? [p.shelf.id] : [p.room.id, ...p.room.shelves.map((h) => h.id)])); }; });
+  };
+  draw();
+  return dialog({ title: "Hyllor", body, buttons: [{ label: "Stäng" }] });
+}
+// Rum och hylla i bokrutan: två rullmenyer, med "Lägg till" sist. value() ger id att spara.
+function shelfPicker(id) {
+  const row = document.createElement("div");
+  row.className = "field-row shelf-row";
+  row.innerHTML = `<div class="field"><label>Rum</label><select class="in-room"></select></div><div class="field"><label>Hylla</label><select class="in-shelf"></select></div>`;
+  const sr = row.querySelector(".in-room"), sh = row.querySelector(".in-shelf");
+  const opt = (v, t, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(t)}</option>`;
+  const draw = () => {
+    const p = shelfPlace(id), room = p && p.room;
+    sr.innerHTML = opt("", "–", room ? room.id : "") + shelfCfg.rooms.map((m) => opt(m.id, m.name, room && room.id)).join("") + `<option value="+">+ Lägg till nytt rum</option>`;
+    sh.innerHTML = opt("", "–", p && p.shelf ? "x" : "") + (room ? room.shelves.map((h) => opt(h.id, h.name, p.shelf && p.shelf.id)).join("") + `<option value="+">+ Lägg till ny hylla</option>` : "");
+    sh.disabled = !room;
+  };
+  sr.onchange = () => { const v = sr.value; if (v !== "+") id = v; draw(); if (v === "+") addShelfDialog("", (n) => { id = n; draw(); }); };
+  sh.onchange = () => { const v = sh.value, room = shelfPlace(id).room; if (v !== "+") id = v || room.id; draw(); if (v === "+") addShelfDialog(room.id, (n) => { id = n; draw(); }); };
+  draw();
+  return { row, value: () => id };
+}
 // Önskelistan har två delar: Skönlitteratur och Sakprosa. Äldre önskningar utan del räknas som Skönlitteratur.
 const WISH_KINDS = ["Skönlitteratur", "Sakprosa"];
 let wishKind = "Alla"; // "Alla" eller en av WISH_KINDS; "Alla" är förvald när önskelistan öppnas
@@ -355,7 +476,10 @@ function fromDoc(id, d) {
     borrowedFrom: String(d.borrowedFrom || ""),
     returnDate: Number(d.returnDate) || 0,
     shelf: String(d.shelf || ""),
-    shelfLevel: String(d.shelfLevel || "")
+    shelfLevel: String(d.shelfLevel || ""),
+    readOn: cleanReadOn(d.readOn, Array.isArray(d.readBy) ? d.readBy : []),
+    favBy: READERS.filter((r) => Array.isArray(d.favBy) && d.favBy.includes(r)),
+    returned: Math.max(0, Number(d.returned) || 0)
   };
 }
 // Kön: K kvinna, M man, Ö övrigt, U okänd, X organisation (förlag, förening, band m.m. – räknas inte i könsstatistiken).
@@ -376,6 +500,22 @@ function cleanPagesBy(o, readBy) {
   }
   return out;
 }
+// Läsdatum per person: readOn = { David: "2026-12", Felicia: "2019" }. Bara för den som läst hela boken; månaden får saknas.
+function cleanReadOn(o, readBy) {
+  const out = {};
+  if (o && typeof o === "object") for (const r of READERS) if (/^\d{4}(-(0[1-9]|1[0-2]))?$/.test(String(o[r] || "")) && (!readBy || readBy.includes(r))) out[r] = String(o[r]);
+  return out;
+}
+const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+const readOnText = (v) => (v.length > 4 ? `${MONTHS[+v.slice(5) - 1]} ${v.slice(0, 4)}` : v);
+// Läsdatum efter en ändrad läsning: behålls för dem som fortfarande läst hela. stamp = nya läsningar får innevarande månad.
+function nextReadOn(b, rf, stamp) {
+  const was = readStates(b), now = readStates({ ...b, ...rf }), old = b.readOn || {}, out = {};
+  for (const r of READERS) if (now[r] && now[r].full) {
+    if (was[r] && was[r].full) { if (old[r]) out[r] = old[r]; } else if (stamp) out[r] = thisMonth();
+  }
+  return out;
+}
 // Läsarnas läge i en bok: { David: { full: true }, Felicia: { pages: 120 } }. Den som inte finns med har inte läst.
 function readStates(b) {
   const st = {};
@@ -392,7 +532,7 @@ function readFields(st, order = []) {
   return { read, readBy, pagesBy, pagesRead: read ? 0 : Math.max(0, ...part.map(n), st[""] ? n("") : 0) };
 }
 // En läsares nya läge i en bok, de andras oförändrat (null = har inte läst).
-const withState = (b, r, state) => { const st = readStates(b); if (state) st[r] = state; else delete st[r]; return readFields(st, b.readBy || []); };
+const withState = (b, r, state) => { const st = readStates(b); if (state) st[r] = state; else delete st[r]; const f = readFields(st, b.readBy || []); return { ...f, readOn: nextReadOn(b, f, true) }; };
 // Lästa sidor för en läsare som läst en del.
 const partPages = (b, r) => (readStates(b)[r] || {}).pages || 0;
 // ---------- Samlingar ----------
@@ -499,6 +639,17 @@ function collectionSync(changes) {
       });
     }
     const f = colReadFields(c, parts);
+    // Samlingens läsdatum: det som redan står, annars den senaste textens datum när samlingen blir helt läst.
+    f.readOn = {};
+    for (const r of READERS) {
+      if (!colReading(c, r, parts).all) continue;
+      const keep = (c.readOn || {})[r];
+      if (keep) f.readOn[r] = keep;
+      else if (!(own0 && "readOn" in own0.a) && !(isCollection(c0) && colReading(c0, r).all)) {
+        const last = parts.map((p) => (p.readOn || {})[r] || "").sort().pop();
+        if (last) f.readOn[r] = last;
+      }
+    }
     const own = changes.find((ch) => ch.c === "books" && ch.id === cid && ch.a);
     if (own) { Object.assign(own.a, f); if (own.b) for (const k of Object.keys(f)) if (!(k in own.b)) own.b[k] = c0[k]; continue; }
     const ch = bookChange(cid, f);
@@ -523,6 +674,9 @@ function cleanFields(f) {
   if ("returnDate" in o) o.returnDate = Math.max(0, num(o.returnDate));
   if ("pagesRead" in o) o.pagesRead = Math.max(0, Math.round(num(o.pagesRead)));
   if ("pagesBy" in o) o.pagesBy = cleanPagesBy(o.pagesBy);
+  if ("readOn" in o) o.readOn = cleanReadOn(o.readOn);
+  if ("favBy" in o) o.favBy = READERS.filter((r) => (o.favBy || []).includes(r));
+  if ("returned" in o) o.returned = Math.max(0, num(o.returned));
   if ("awards" in o) o.awards = (o.awards || []).filter((a) => a && /^Q\d+$/.test(a.p)).slice(0, 20).map((a) => ({ p: a.p, y: Number(a.y) || 0, w: clip(String(a.w || ""), 300) }));
   if ("country" in o) o.country = [...new Set((o.country || []).map((c) => String(c).toUpperCase().trim()).filter((c) => /^[A-Z]{2}$/.test(c)))].slice(0, LIMITS.country);
   if ("readBy" in o) o.readBy = [...new Set(o.readBy || [])].filter((n) => READERS.includes(n)).slice(0, LIMITS.readBy);
@@ -533,7 +687,7 @@ function cleanFields(f) {
   if ("read" in o) o.read = !!o.read;
   return o;
 }
-const BOOK_FIELDS = ["author", "title", "tags", "read", "isbn", "added", "pages", "language", "note", "readBy", "origin", "year", "loanTo", "loanDate", "series", "seriesNo", "country", "gender", "awards", "genders", "borrowedFrom", "returnDate", "shelf", "shelfLevel", "pagesRead", "pagesBy"];
+const BOOK_FIELDS = ["author", "title", "tags", "read", "isbn", "added", "pages", "language", "note", "readBy", "origin", "year", "loanTo", "loanDate", "series", "seriesNo", "country", "gender", "awards", "genders", "borrowedFrom", "returnDate", "shelf", "shelfLevel", "pagesRead", "pagesBy", "readOn", "favBy", "returned"];
 const WISH_FIELDS = ["author", "title", "note", "added", "kind", "isbn", "gift"];
 function toData(b) {
   const o = { updatedBy: user ? user.email : "" };
@@ -548,6 +702,9 @@ function toData(b) {
   for (const k of ["loanTo", "loanDate", "series", "borrowedFrom", "returnDate", "shelf", "shelfLevel", "pagesRead"]) if (!c[k]) delete c[k];
   if (!c.genders.length) delete c.genders;
   if (!Object.keys(c.pagesBy || {}).length) delete c.pagesBy;
+  if (!Object.keys(c.readOn || {}).length) delete c.readOn;
+  if (!(c.favBy || []).length) delete c.favBy;
+  if (!c.returned) delete c.returned;
   if (!c.series) delete c.seriesNo;
   if (!c.country.length) delete c.country;
   if (!c.gender) delete c.gender;
@@ -621,13 +778,15 @@ async function runBatches(ops) {
     batch.commit().catch(writeFailed);
   }
 }
-const bookById = (id) => books.find((b) => b.id === id);
+const bookById = (id) => books.find((b) => b.id === id) || returned.find((b) => b.id === id);
 const wishById = (id) => wishes.find((w) => w.id === id);
 const short = (t) => { t = String(t || "Utan titel"); return t.length > 60 ? t.slice(0, 57) + "…" : t; };
 // Uppdatering av en bok: bara ändrade fält, med före-värden för loggen.
 function bookChange(id, fields) {
   const cur = bookById(id);
   const f = cleanFields(fields);
+  // Läsdatum tas bort för den som inte längre har läst hela boken.
+  if (cur && !("readOn" in f) && ("readBy" in f || "read" in f || "pagesBy" in f) && Object.keys(cur.readOn).length) f.readOn = nextReadOn(cur, f, false);
   delete f.updatedBy;
   const keys = Object.keys(f).filter((k) => !cur || !sameVal(f[k], cur[k]));
   if (!keys.length) return null;
@@ -655,7 +814,7 @@ const wishLabel = (w) => w.title ? `”${short(w.title)}”` : `${displayAuthor(
 function addWishDoc(w, id = null) { id = id || doc(wishCol).id; commit([{ c: "wishlist", id, b: null, a: wishData(w) }], `Önskelista: la till ${wishLabel(w)}`); return id; }
 function updateWishDoc(id, fields) { const ch = wishChange(id, fields); if (ch) commit([ch], `Önskelista: ändrade ${wishLabel(wishById(id) || fields)}`); }
 const FIELD_NAMES = { author: "författare", title: "titel", tags: "taggar", read: "läst", readBy: "läst av", isbn: "ISBN", pages: "sidor", language: "språk",
-  note: "anteckning", origin: "ursprung", year: "år", loanTo: "utlånad", loanDate: "utlåningsdatum", series: "serie", seriesNo: "del", country: "land", gender: "kön", genders: "kön", awards: "utmärkelser", pagesRead: "lästa sidor", pagesBy: "lästa sidor", borrowedFrom: "inlånad", returnDate: "återlämning", shelf: "hylla", shelfLevel: "hyllplan", kind: "del av listan", gift: "presenttips" };
+  note: "anteckning", origin: "ursprung", year: "år", loanTo: "utlånad", loanDate: "utlåningsdatum", series: "serie", seriesNo: "del", country: "land", gender: "kön", genders: "kön", awards: "utmärkelser", pagesRead: "lästa sidor", pagesBy: "lästa sidor", readOn: "läsdatum", favBy: "favorit", returned: "återlämnad", borrowedFrom: "inlånad", returnDate: "återlämning", shelf: "hylla", shelfLevel: "hyllplan", kind: "del av listan", gift: "presenttips" };
 const fieldNames = (keys) => [...new Set(keys.map((k) => FIELD_NAMES[k] || k))].join(", ");
 
 // ---------- Tillstånd ----------
@@ -677,6 +836,8 @@ let sortMode = "author";
 try { const v = localStorage.getItem(SORT_KEY); if (SORTS.some(([k]) => k === v)) sortMode = v; } catch (e) {}
 let loanOnly = false;               // bara utlånade böcker
 let borrowedOnly = false;           // bara inlånade böcker
+let dupOnly = false;                // böcker vars titel finns på fler än en post
+const favFilter = new Set();         // favoriter för någon av de valda läsarna
 let awardOnly = false;              // bara prisbelönta författare
 const missingFilter = new Set();    // böcker som saknar någon av dessa uppgifter
 const MISSING = [["isbn", "ISBN"], ["year", "år"], ["pages", "sidor"], ["origin", "ursprung"], ["country", "land"], ["language", "språk"]];
@@ -853,6 +1014,21 @@ function sortByAuthor(list) {
     yearCmp(a, b) || titleCmp(a, b));
 }
 
+// Dubbletter: samma titel på minst två poster, oavsett författare, skiljetecken och accenter. "(i Samlingen)" räknas inte
+// som del av titeln, men en text med samma namn som sin egen samling är ingen dubblett.
+let dupCache = { books: null };
+function dupIds() {
+  if (dupCache.books === books) return dupCache.ids;
+  const by = new Map(), key = (t) => fold(t).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  for (const b of books) {
+    const c = collectionOf(b), k = key(c ? partTitle(b) : b.title);
+    if (!k || (c && key(c.title) === k)) continue;
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(b.id);
+  }
+  dupCache = { books, ids: new Set([...by.values()].filter((l) => l.length > 1).flat()) };
+  return dupCache.ids;
+}
 // Läst-filtret (Alla / Olästa / Delvis / Lästa, ev. för en läsare).
 function statusMatch(b) {
   if (statusFilter === "read") return statusReader ? readFor(b, statusReader) === "all" : b.read;
@@ -876,13 +1052,15 @@ function matches(b, q) {
   if (loanOnly && !b.loanTo) return false;
   if (borrowedOnly && !isBorrowed(b)) return false;
   if (awardOnly && !b.awards.length) return false;
+  if (dupOnly && !dupIds().has(b.id)) return false;
+  if (favFilter.size && !b.favBy.some((r) => favFilter.has(r))) return false;
   if (missingFilter.size && ![...missingFilter].some((k) => isMissing(b, k))) return false;
   return queryMatch(q, (t) => {
     const sp = specialTerm(t);
     if (sp) return sp(b);
     const f = fold(t), has = (x) => fold(x).includes(f);
     return has(b.author) || has(displayAuthor(b.author)) || has(b.title) || (b.isbn || "").includes(t) || b.tags.some(has) || b.origin.some(has) || b.country.some((c) => has(countryName(c))) ||
-      has(b.note) || (b.readBy || []).some(has) || has(b.series) || has(b.loanTo) || has(b.borrowedFrom) || has(b.shelf);
+      has(b.note) || (b.readBy || []).some(has) || has(b.series) || has(b.loanTo) || has(b.borrowedFrom) || (shelfCfg.on && has(shelfName(shelfOf(b))));
   });
 }
 // Särskilda sökord: år ("1900-1950", ">1900", "<1800"), sidor (">500 s", "<150 s", "200-300 s") och "läst"/"oläst".
@@ -892,6 +1070,7 @@ function specialTerm(t) {
   if (s === "läst" || s === "last") return (b) => b.read;
   if (s === "oläst" || s === "olast") return (b) => !b.read && !isPartial(b);
   if (s === "delvis" || s === "delvis läst" || s === "delvis last") return (b) => isPartial(b) || READERS.some((r) => readFor(b, r) === "part");
+  if (s === "favorit" || s === "favoriter") return (b) => b.favBy.length > 0;
   const PG = "\\s*(s|s\\.|sid|sid\\.|sidor)$";
   let m = s.match(new RegExp("^(\\d+)\\s*[-–]\\s*(\\d+)" + PG));
   if (m) { const lo = +m[1], hi = +m[2]; return (b) => b.pages > 0 && b.pages >= Math.min(lo, hi) && b.pages <= Math.max(lo, hi); }
@@ -981,6 +1160,8 @@ function renderChips() {
     ...(loanOnly ? [["loan", "Utlånade"]] : []),
     ...(borrowedOnly ? [["bor", "Inlånade"]] : []),
     ...(awardOnly ? [["award", "Prisbelönta"]] : []),
+    ...[...favFilter].map((r) => ["fav", r]),
+    ...(dupOnly ? [["dup", "Dubbletter"]] : []),
     ...[...missingFilter].map((k) => ["m", k]),
     ...[...selectedOrigins].map((o) => ["o", o]), ...[...excludedOrigins].map((o) => ["xo", o]),
     ...[...selectedCountries].map((o) => ["c", o]), ...[...excludedCountries].map((o) => ["xc", o]),
@@ -991,9 +1172,9 @@ function renderChips() {
   for (const [k, v] of active) {
     const c = document.createElement("button");
     c.className = "chip removable " + (k.startsWith("x") ? "excluded" : "on");
-    c.textContent = (k.startsWith("x") ? "Ej " : "") + (k === "m" ? "Saknar " + MISSING.find((x) => x[0] === v)[1] : k.endsWith("c") ? countryName(v) : v) + " ✕";
+    c.textContent = (k.startsWith("x") ? "Ej " : "") + (k === "fav" ? `${v}s favoriter` : k === "m" ? "Saknar " + MISSING.find((x) => x[0] === v)[1] : k.endsWith("c") ? countryName(v) : v) + " ✕";
     c.onclick = () => {
-      if (k === "s") { statusFilter = "all"; statusReader = null; } else if (k === "l") langFilter = "all"; else if (k === "loan") loanOnly = false; else if (k === "bor") borrowedOnly = false; else if (k === "award") awardOnly = false; else if (k === "m") missingFilter.delete(v); else sets[k].delete(v);
+      if (k === "s") { statusFilter = "all"; statusReader = null; } else if (k === "l") langFilter = "all"; else if (k === "loan") loanOnly = false; else if (k === "bor") borrowedOnly = false; else if (k === "award") awardOnly = false; else if (k === "fav") favFilter.delete(v); else if (k === "dup") dupOnly = false; else if (k === "m") missingFilter.delete(v); else sets[k].delete(v);
       renderChips(); renderList();
     };
     act.appendChild(c);
@@ -1017,7 +1198,7 @@ let filterCount = 0; // antal aktiva val i filterpanelen (märket på filterikon
 function clearFilters() {
   selectedOrigins.clear(); selectedTags.clear(); excludedOrigins.clear(); excludedTags.clear();
   selectedCountries.clear(); excludedCountries.clear();
-  loanOnly = false; borrowedOnly = false; awardOnly = false; missingFilter.clear();
+  loanOnly = false; borrowedOnly = false; awardOnly = false; favFilter.clear(); dupOnly = false; missingFilter.clear();
   applyView(loadStartView());
   syncStatusUI();
   renderChips(); renderList();
@@ -1105,17 +1286,20 @@ function openFilters() {
     }
     if (lgOpen) body.appendChild(lg);
     // Övrigt: utlånade och böcker som saknar uppgifter (någon av de valda).
-    const oOpen = head("Övrigt", "", (loanOnly ? 1 : 0) + (borrowedOnly ? 1 : 0) + (awardOnly ? 1 : 0) + missingFilter.size);
+    const oOpen = head("Övrigt", "", (loanOnly ? 1 : 0) + (borrowedOnly ? 1 : 0) + (awardOnly ? 1 : 0) + favFilter.size + (dupOnly ? 1 : 0) + missingFilter.size);
     const og = document.createElement("div");
     og.className = "sugg";
     const toggleChip = (label, on, fn) => { const c = document.createElement("button"); c.className = "chip" + (on ? " on" : ""); c.textContent = label; c.onclick = () => { fn(); refresh(); }; og.appendChild(c); };
+    for (const r of READERS) toggleChip(`★ ${r}s favoriter (${books.filter((b) => b.favBy.includes(r)).length})`, favFilter.has(r), () => { favFilter.has(r) ? favFilter.delete(r) : favFilter.add(r); });
     toggleChip(`Utlånade (${books.filter((b) => b.loanTo).length})`, loanOnly, () => { loanOnly = !loanOnly; });
     toggleChip(`Inlånade (${books.filter(isBorrowed).length})`, borrowedOnly, () => { borrowedOnly = !borrowedOnly; });
     toggleChip(`Prisbelönta (${books.filter((b) => b.awards.length).length})`, awardOnly, () => { awardOnly = !awardOnly; });
+    // Dubbletter söks i hela biblioteket, så typ- och läst-filtren nollställs när det slås på.
+    toggleChip(`Dubbletter på titel (${dupIds().size})`, dupOnly, () => { dupOnly = !dupOnly; if (dupOnly) { selectedMeta.clear(); statusFilter = "all"; statusReader = null; langFilter = "all"; } });
     for (const [k, label] of MISSING) toggleChip(`Saknar ${label} (${books.filter((b) => isMissing(b, k)).length})`, missingFilter.has(k),
       () => { missingFilter.has(k) ? missingFilter.delete(k) : missingFilter.add(k); });
     if (oOpen) body.appendChild(og);
-    const n = selectedOrigins.size + selectedTags.size + excludedOrigins.size + excludedTags.size + selectedCountries.size + excludedCountries.size + (langFilter !== "all" ? 1 : 0) + (loanOnly ? 1 : 0) + (borrowedOnly ? 1 : 0) + (awardOnly ? 1 : 0) + missingFilter.size;
+    const n = selectedOrigins.size + selectedTags.size + excludedOrigins.size + excludedTags.size + selectedCountries.size + excludedCountries.size + (langFilter !== "all" ? 1 : 0) + (loanOnly ? 1 : 0) + (borrowedOnly ? 1 : 0) + (awardOnly ? 1 : 0) + favFilter.size + (dupOnly ? 1 : 0) + missingFilter.size;
     const foot = document.createElement("div");
     foot.className = "f-foot";
     const res = document.createElement("p");
@@ -1199,6 +1383,10 @@ function awardLine(gb, key) {
   draw();
   return d;
 }
+// Stjärna: fylld = min favorit, ofylld = bara den andras.
+const favMark = (b) => { if (!b.favBy.length) return ""; const me = currentReader(), own = !me || b.favBy.includes(me);
+  return ` <span class="fav" title="${esc(b.favBy.map((r) => r + "s favorit").join(", "))}">${own ? "★" : "☆"}</span>`; };
+function toggleFav(b, me) { const cur = bookById(b.id) || b, on = !cur.favBy.includes(me); updateBookDoc(b.id, { favBy: on ? [...cur.favBy, me] : cur.favBy.filter((r) => r !== me) }, `”${short(b.title)}”: ${on ? "favorit för" : "inte längre favorit för"} ${me}`); return on; }
 function bookRow(b, grouped) {
   const row = document.createElement("div");
   const sel = selectMode && selected.has(b.id);
@@ -1208,9 +1396,9 @@ function bookRow(b, grouped) {
   const readTxt = nParts ? READERS.map((r) => { const x = colReading(b, r); return x.all ? `Läst av ${r}` : x.any ? `${r} ${x.n}/${x.of}` : ""; }).filter(Boolean).join(" · ")
     : Object.keys(b.pagesBy).length ? b.readBy.map((r) => (partPages(b, r) ? `${r} ${partPages(b, r)} s.` : `Läst av ${r}`)).join(" · ")
     : (b.readBy || []).length ? "Läst av " + b.readBy.join(" och ") : "";
-  const meta = [seriesText(b), nParts ? `${nParts} texter` : "", b.language, b.origin.join(", "), b.year ? String(b.year) : "", b.pages ? b.pages + " s." : "", readTxt, (bookAward(b) && AWARD_NAME.get(bookAward(b).p)) || ""].filter(Boolean).join(" · ");
+  const meta = [seriesText(b), nParts ? `${nParts} texter` : "", b.language, b.origin.join(", "), b.year ? String(b.year) : "", b.pages ? b.pages + " s." : "", readTxt, shelfCfg.on ? shelfName(shelfOf(b), " · ") : "", (bookAward(b) && AWARD_NAME.get(bookAward(b).p)) || ""].filter(Boolean).join(" · ");
   row.innerHTML = (selectMode ? `<span class="sel-box">${sel ? ICON_BOX_ON : ICON_BOX}</span>` : "") +
-    `<div class="txt"><div class="t">${esc(b.title || "Utan titel")}</div>` +
+    `<div class="txt"><div class="t">${esc(b.title || "Utan titel")}${favMark(b)}</div>` +
     (showAuthor ? `<div class="a">${esc(displayAuthor(b.author))}</div>` : "") +
     (meta ? `<div class="m">${esc(meta)}</div>` : "") +
     (b.loanTo ? `<div class="loan">Utlånad till ${esc(b.loanTo)}${b.loanDate ? " sedan " + fmtDate(b.loanDate) : ""}</div>` : "") +
@@ -1239,7 +1427,7 @@ function groupCounts(list) {
 // ett filter träffar delar men inte deras samling: då visas samlingen och de träffade delarna.
 function visibleBooks(q) {
   const hit = books.filter((b) => matches(b, q));
-  if (showParts || q) return hit;
+  if (showParts || q || dupOnly) return hit;
   const set = new Set(hit), out = hit.filter((b) => !isPart(b));
   for (const b of hit) if (isPart(b)) { const c = collectionOf(b); if (!set.has(c)) { out.push(b); if (statusMatch(c) && !out.includes(c)) out.push(c); } }
   return out;
@@ -1254,7 +1442,8 @@ function renderList() {
   const scroll = list.scrollTop;
   list.innerHTML = "";
 
-  if (sortMode === "author") {
+  const sortBy = dupOnly ? "title" : sortMode; // dubbletter visas bredvid varandra
+  if (sortBy === "author") {
     const sorted = sortByAuthor(filtered);
     currentSelection = sorted;
     // Grupper per författare; en gemensam bok hamnar under varje författare.
@@ -1284,7 +1473,7 @@ function renderList() {
       if (open) { const al = awardLine(gb.filter((b) => authorGroups(b)[0].key === k), k); if (al) list.appendChild(al); for (const b of gb) list.appendChild(bookRow(b, true)); }
     }
   } else {
-    const cmp = sortMode === "title" ? titleCmp : sortMode === "year" ? (a, b) => yearCmp(a, b) || titleCmp(a, b) : (a, b) => b.added - a.added;
+    const cmp = sortBy === "title" ? titleCmp : sortBy === "year" ? (a, b) => yearCmp(a, b) || titleCmp(a, b) : (a, b) => b.added - a.added;
     const sorted = filtered.slice().sort(cmp);
     currentSelection = sorted;
     for (const b of sorted) list.appendChild(bookRow(b, false));
@@ -1301,7 +1490,7 @@ function renderList() {
   const fb = filtered.filter((b) => !isPart(b)), np = books.filter((b) => matches(b, q) && isPart(b)).length;
   $("count").innerHTML = `${plural(fb.length).replace(/ böcker| bok/, "")} av ${plural(books.filter((b) => !isPart(b)).length)}` +
     (np ? ` (+${np} ${np === 1 ? "text" : "texter"} ur samlingar)` : "") + ` · ${fb.filter((b) => b.read).length} lästa` +
-    (sortMode !== "author" ? ` · sorterat på ${SORTS.find((x) => x[0] === sortMode)[1].toLowerCase()}` : "") +
+    (sortBy !== "author" ? ` · sorterat på ${SORTS.find((x) => x[0] === sortBy)[1].toLowerCase()}` : "") +
     (syncState ? ` <span class="sync">· ${esc(syncState)}</span>` : "");
   renderSelBar();
 }
@@ -1451,6 +1640,7 @@ function toolsDialog() {
     [`Hämta sidantal och år (${books.filter(needsFill).length} saknas)`, fetchAllPages],
     [`Hämta ursprung, land, kön och priser (${originCandidates().length} saknar)`, fetchAllOrigins],
     [`Kontrollera samlingar${collectionProblems().length ? ` (${collectionProblems().length} att se över)` : ""}`, checkCollections],
+    ...(returned.length ? [[`Återlämnade böcker (${returnedMain().length})`, () => readingPopup("Återlämnade böcker", returnedMain)]] : []),
     ["Ändringslogg", showLog],
   ];
   const oldOrigin = books.filter((b) => b.tags.some((t) => ORIGINS.includes(t))).length;
@@ -1481,6 +1671,7 @@ function settingsDialog() {
   const entries = [
     [`Läsare för ditt konto: ${currentReader() || "inte vald"}`, () => askReader(() => refreshAll())],
     [`Startvy: ${viewSummary(loadStartView())}${loadStartView().own ? "" : " (grundinställning)"}`, startViewDialog],
+    [`Hyllor: ${shelfCfg.on ? "på" : "av"}`, shelvesDialog],
     ["Tema", chooseTheme],
   ];
   if (user) entries.push([`Logga ut (${user.email})`, () => signOut(auth)]);
@@ -1713,7 +1904,7 @@ function toggleRead(b) {
     });
     return;
   }
-  const prev = { read: b.read, readBy: [...(b.readBy || [])], pagesRead: b.pagesRead || 0, pagesBy: { ...b.pagesBy } };
+  const prev = { read: b.read, readBy: [...(b.readBy || [])], pagesRead: b.pagesRead || 0, pagesBy: { ...b.pagesBy }, readOn: { ...b.readOn } };
   withReader((me) => {
     // Oläst eller delvis läst → läst av mig; läst → oläst för mig. Den andras läsning ändras inte. Ångra tar tillbaka även sidorna.
     const on = readFor(b, me) !== "all";
@@ -1749,6 +1940,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   const prKeys = () => (readBy.length ? READERS.filter((r) => readBy.includes(r)) : [""]);
   let syncWho = () => {};
   let syncBar = () => {};
+  let drawDates = () => {}; // läsdatumen, definieras längre ner
   const drawPr = () => {
     const keys = prKeys();
     if (prRow.dataset.k === keys.join("|") && prRow.firstChild) return;
@@ -1756,7 +1948,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
     prRow.dataset.k = keys.join("|");
     prRow.innerHTML = keys.map((r) => `<div class="partial-row" data-r="${esc(r)}"><div class="field pages-read"><label>${keys.length > 1 ? esc(r) : "Sidor lästa"}</label>` +
       `<input class="in-pread" inputmode="numeric" maxlength="5" autocomplete="off" aria-label="Sidor lästa${r ? " av " + esc(r) : ""}"${r in prFull ? ' placeholder="hela"' : ""} value="${esc(prVal[r])}"></div><span class="pr-of"></span><div class="pr-bar"><i></i></div></div>`).join("");
-    prRow.querySelectorAll(".in-pread").forEach((i) => { i.oninput = () => { prVal[i.closest(".partial-row").dataset.r] = i.value; syncBar(); }; });
+    prRow.querySelectorAll(".in-pread").forEach((i) => { i.oninput = () => { prVal[i.closest(".partial-row").dataset.r] = i.value; syncBar(); drawDates(); }; });
     syncBar();
   };
   const setR = (r, byUser) => {
@@ -1769,6 +1961,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
       syncWho();
     }
     drawPr();
+    drawDates();
     if (byUser && partial) { const e = [...prRow.querySelectorAll(".in-pread")].find((i) => !i.value); if (e) e.focus(); }
   };
   sw.querySelectorAll(".read-seg button").forEach((x) => { x.onclick = () => setR(x.dataset.r, true); });
@@ -1785,6 +1978,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
       c.classList.toggle("on", readBy.includes(name));
       if (readBy.length && !read && !partial) setR("read", false);
       drawPr();
+      drawDates();
     };
     who.appendChild(c);
   });
@@ -1800,7 +1994,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
       return `<div><b>${esc(r)}:</b> ${x.all ? "hela samlingen läst" : x.any ? `${x.n} av ${x.of} texter (${x.pages}${x.total ? " av " + x.total : ""} s.)` : "inget läst"}</div>`; }).join(""); };
     sw.insertAdjacentHTML("beforeend", `<div class="col-status">${statusHtml()}</div><button type="button" class="btn-text small col-pick">Välj lästa texter …</button>`);
     // Statusraden ritas om när valet sparats (databasen svarar strax efter).
-    const redraw = () => setTimeout(() => { const el = sw.querySelector(".col-status"); if (el && el.isConnected) el.innerHTML = statusHtml(); }, 250);
+    const redraw = () => setTimeout(() => { const el = sw.querySelector(".col-status"); if (el && el.isConnected) { el.innerHTML = statusHtml(); loadDates(bookById(book.id) || book); drawDates(); } }, 250);
     sw.querySelector(".col-pick").onclick = () => partsDialog(book, currentReader(), redraw);
     who.hidden = true;
   }
@@ -1818,6 +2012,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   ensureCountryList();
   let country = book ? [...book.country] : [...(prefill?.country || [])];
   // Kön och utmärkelser gäller författaren; för nya böcker följer de med från skanning/sökning.
+  let favBy = [];
   const extra = { gender: prefill?.gender || "", awards: prefill?.awards || [] };
   const fC = document.createElement("div");
   fC.className = "field origin-field country-field";
@@ -1848,6 +2043,12 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   isbnBtn.onclick = async () => {
     const isbn = normalizeIsbn(fI.querySelector("input").value);
     if (!/^(\d{9}[\dX]|\d{13})$/.test(isbn)) { toast("Skriv ett ISBN med 10 eller 13 siffror först"); return; }
+    const dup = !book && books.find((b) => b.isbn && b.isbn === isbn);
+    if (dup) {
+      dialog({ title: "Boken finns redan", body: `”${dup.title}” av ${displayAuthor(dup.author)} finns redan i biblioteket.`,
+        buttons: [{ label: "Avbryt" }, { label: "Öppna", action: () => { editBook(dup); return false; } }] });
+      return;
+    }
     isbnBtn.disabled = true; isbnBtn.textContent = "Söker …";
     let f = null;
     try { f = await lookup(isbn); } catch (e) {}
@@ -1902,7 +2103,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
       x.querySelector(".pr-bar i").style.width = tot ? Math.min(100, (100 * done) / tot) + "%" : "0";
     });
   };
-  inP.addEventListener("input", syncBar);
+  inP.addEventListener("input", () => { syncBar(); if (partial) drawDates(); });
   setR(read ? "read" : partial ? "partial" : "unread", false);
   // Bokserie och del
   const serRow = document.createElement("div");
@@ -1955,20 +2156,43 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   borRow.querySelector(".clear-date").onclick = () => { inRet.value = ""; syncRet(); };
   syncRet();
   // Placering: rum/hylla (fritext eller tidigare hyllor) och hyllplan. Visas bara här, inte i listan.
-  const shelfRow = document.createElement("div");
-  shelfRow.className = "field-row shelf-row";
-  const shelfOpts = [...new Set(books.map((b) => b.shelf).filter(Boolean))].sort(collator.compare);
-  shelfRow.innerHTML = `<div class="field grow"><label>Rum / hylla</label><input class="in-shelf" maxlength="100" list="shelfList" autocomplete="off"></div>` +
-    `<div class="field shelf-level"><label>Hyllplan</label><input class="in-level" maxlength="10" inputmode="numeric" autocomplete="off"></div>` +
-    `<datalist id="shelfList">${shelfOpts.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>`;
-  const inShelf = shelfRow.querySelector(".in-shelf"), inLevel = shelfRow.querySelector(".in-level");
-  inShelf.value = book ? book.shelf : ""; inLevel.value = book ? book.shelfLevel : "";
+  // Hylla: bara när Hyllor är påslaget. Texter i en samling står där samlingen står.
+  const picker = shelfCfg.on && !(book && isPart(book)) ? shelfPicker(book ? book.shelf : "") : null;
+  // Läsdatum: en rad per person som läst hela boken. Ny läsning får innevarande månad; månad och år får tömmas.
+  const dates = {}, wasFull = new Set();
+  const loadDates = (b) => { for (const r of READERS) { const v = (b.readOn || {})[r]; if (v) dates[r] = { y: v.slice(0, 4), m: v.slice(5) }; else delete dates[r]; } };
+  if (book) { loadDates(book); READERS.forEach((r) => { if (readFor(book, r) === "all") wasFull.add(r); }); }
+  const dateBox = document.createElement("div");
+  dateBox.className = "read-dates";
+  const fullReaders = () => {
+    if (isCol) { const cur = bookById(book.id) || book; return READERS.filter((r) => colReading(cur, r).all); }
+    if (read) return READERS.filter((r) => readBy.includes(r));
+    if (!partial) return [];
+    const tot = parseInt(inP.value, 10) || 0;
+    return prKeys().filter((r) => r && ((r in prFull && prVal[r].trim() === prFull[r]) || (tot && (parseInt(prVal[r], 10) || 0) >= tot)));
+  };
+  drawDates = () => {
+    const rs = fullReaders();
+    for (const r of rs) if (!dates[r]) { const now = thisMonth(); dates[r] = wasFull.has(r) ? { y: "", m: "" } : { y: now.slice(0, 4), m: now.slice(5) }; }
+    dateBox.hidden = !rs.length;
+    dateBox.innerHTML = `<div class="sugg-label">Läsdatum (månaden kan utelämnas)</div>` + rs.map((r) => `<div class="rd-date" data-r="${esc(r)}"><span>${esc(r)}</span>` +
+      `<input class="rd-y" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="år" aria-label="År, läst av ${esc(r)}" value="${esc(dates[r].y)}">` +
+      `<select class="rd-m" aria-label="Månad, läst av ${esc(r)}"><option value="">månad</option>${MONTHS.map((m, i) => { const v = String(i + 1).padStart(2, "0"); return `<option value="${v}"${v === dates[r].m ? " selected" : ""}>${m}</option>`; }).join("")}</select>` +
+      `<button type="button" class="rd-x" aria-label="Ta bort läsdatumet för ${esc(r)}" title="Ta bort datumet (läsningen står kvar)"${dates[r].y ? "" : " hidden"}>✕</button></div>`).join("");
+    dateBox.querySelectorAll(".rd-date").forEach((el) => {
+      const d = dates[el.dataset.r], y = el.querySelector(".rd-y"), m = el.querySelector(".rd-m"), x = el.querySelector(".rd-x");
+      y.oninput = () => { d.y = y.value.trim(); x.hidden = !d.y; };
+      m.onchange = () => { d.m = m.value; if (d.m && !d.y) { d.y = y.value = String(new Date().getFullYear()); x.hidden = false; } };
+      x.onclick = () => { d.y = d.m = y.value = m.value = ""; x.hidden = true; };
+    });
+  };
   const fNote = document.createElement("div");
   fNote.className = "field";
   fNote.innerHTML = `<label>Anteckning</label><textarea rows="3" maxlength="3000"></textarea>`;
   const inNote = fNote.querySelector("textarea");
   inNote.value = book ? (book.note || "") : "";
-  body.append(fA, fT, fI, langRow, serRow, fO, fC, sw, who, ...(book && !listsDenied ? [queueChips(book)] : []), fG, fNote, loanRow, borRow);
+  drawDates();
+  body.append(fA, fT, fI, langRow, serRow, fO, fC, sw, who, dateBox, ...(book && !listsDenied && !book.returned ? [queueChips(book)] : []), fG, fNote, loanRow, borRow);
   const inA = fA.querySelector("input"), inT = fT.querySelector("input"), inI = fI.querySelector("input"), inG = fG.querySelector("textarea");
   // Taggrutan växer med texten; Enter ger inte ny rad.
   const growTags = () => { inG.style.height = "auto"; inG.style.height = inG.scrollHeight + 2 + "px"; };
@@ -2034,7 +2258,9 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   }
   suggestions(body, "Övriga taggar – tryck för att lägga till eller ta bort", toggleTag, META);
   const tagEls = [...body.children].slice(tagStart);
-  body.appendChild(shelfRow);
+  if (picker) dateBox.after(picker.row);
+  // Ny bok: metataggarna väljs före ursprunget.
+  if (!book) fO.before(...tagEls.slice(0, 2));
   inG.addEventListener("input", () => { markTags(); growTags(); });
   markTags();
   requestAnimationFrame(growTags);
@@ -2082,11 +2308,22 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
     av.onclick = () => showTips(book.author.trim()); // bokrutan ligger kvar under författarvyn
     body.appendChild(av);
   }
+  // Inlånad bok: Återlämnad döljer den i biblioteket men behåller läsningen i Min läsning.
+  let returnedAt = book ? book.returned : 0;
+  if (book) {
+    const rb = document.createElement("button");
+    rb.type = "button"; rb.className = "btn-text small returned-btn";
+    rb.textContent = book.returned ? "Ta tillbaka i biblioteket" : "Markera som återlämnad";
+    rb.onclick = () => { returnedAt = book.returned ? 0 : Date.now(); [...dlg.el.querySelectorAll(".actions .btn-text")].pop().click(); returnedAt = book.returned; };
+    const syncRet = () => { rb.hidden = !inBor.value.trim() && !book.returned; };
+    inBor.addEventListener("input", syncRet); syncRet();
+    borRow.appendChild(rb);
+  }
   // Befintliga böcker: Om boken överst, sedan läst, sedan taggar och därefter övriga uppgifter i vanlig ordning.
   // Nya böcker behåller ordningen med författare och titel först.
   if (book) {
     const rest = [fA, fT, fI, langRow, serRow, fO, fC, fNote, loanRow, borRow];
-    for (const el of [about, wiki, gr, av, sw, who, fG, ...tagEls, shelfRow, ...rest].filter(Boolean)) body.appendChild(el);
+    for (const el of [about, wiki, gr, av, sw, who, dateBox, picker && picker.row, fG, ...tagEls, ...rest].filter(Boolean)) body.appendChild(el);
   }
 
   const dlg = dialog({
@@ -2129,21 +2366,30 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
         }
         // Samlingens läst-status ändras bara via texterna (rutan "Välj lästa texter").
         if (isCol) { const cur = bookById(book.id) || book; rf = { read: cur.read, readBy: [...(cur.readBy || [])], pagesRead: cur.pagesRead || 0, pagesBy: { ...cur.pagesBy } }; }
-        const borrowedFrom = inBor.value.trim(), shelf = inShelf.value.trim(), shelfLevel = inLevel.value.trim();
+        const borrowedFrom = inBor.value.trim(), shelf = picker ? picker.value() : book ? book.shelf : "";
+        // Läsdatum för dem som läst hela boken.
+        const st1 = readStates(rf), readOn = {};
+        for (const r of isCol ? fullReaders() : READERS.filter((x) => st1[x] && st1[x].full)) {
+          const d = dates[r] || (wasFull.has(r) ? { y: "", m: "" } : { y: thisMonth().slice(0, 4), m: thisMonth().slice(5) });
+          if (!d.y) continue;
+          const v = d.y + (d.m ? "-" + d.m : "");
+          if (!/^[12]\d{3}$/.test(d.y) || v > thisMonth()) { toast(`Kontrollera läsdatumet för ${r}`); return false; }
+          readOn[r] = v;
+        }
         const returnDate = !borrowedFrom || !inRet.value ? 0
           : book && book.returnDate && toIso(book.returnDate) === inRet.value ? book.returnDate : new Date(inRet.value + "T12:00:00").getTime() || 0;
         if (!book) {
           addBookDoc({ author, title, tags, ...rf, isbn, added: Date.now(), pages, language, note, origin, country, year, series, seriesNo, loanTo, loanDate,
-            borrowedFrom, returnDate, shelf, shelfLevel,
+            borrowedFrom, returnDate, shelf, readOn, favBy,
             ...(books.some((x) => x.gender && sameAuthor(x.author, author)) ? {} : extra) });
           const oc = otherCountryChanges(author, cleanFields({ country }).country, null);
           if (oc.length) commit(oc, `Satte land för ${displayAuthor(author)}: ${country.map(countryName).join(", ")}`);
           if (fromWishId) { deleteWish(fromWishId); toast(`”${title}” flyttad från önskelistan till biblioteket`); }
           else setTimeout(() => checkWishAfterAdd(author, title), 300);
         } else {
-          const next = { author, title, tags, ...rf, isbn, pages, language, note, origin, country, year, series, seriesNo, loanTo, loanDate, borrowedFrom, returnDate, shelf, shelfLevel };
+          const next = { author, title, tags, ...rf, isbn, pages, language, note, origin, country, year, series, seriesNo, loanTo, loanDate, borrowedFrom, returnDate, shelf, readOn, returned: returnedAt };
           // Raderad på den andra telefonen medan dialogen var öppen?
-          if (!books.some((b) => b.id === book.id)) {
+          if (!bookById(book.id)) {
             dialog({ title: "Boken är borttagen", body: "Boken togs bort på en annan enhet medan du redigerade den. Vill du spara den som en ny bok?",
               buttons: [{ label: "Avbryt" }, { label: "Spara som ny", action: () => { addBookDoc({ ...next, added: book.added || Date.now() }); } }] });
             return;
@@ -2159,12 +2405,38 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
             const chs = [bookChange(book.id, changed), ...oc].filter(Boolean);
             commit(chs, `Ändrade ”${short(title)}” och satte land för ${displayAuthor(author)}: ${changed.country.map(countryName).join(", ") || "inget"} (${plural(oc.length + 1)})`);
           } else if (Object.keys(changed).length) updateBookDoc(book.id, changed);
+          // Återlämnad (eller tillbakatagen): texterna i en samling följer med.
+          if (returnedAt !== book.returned) {
+            const parts = returnedAt ? (isCol ? partsOf(book) : []) : returned.filter((p) => { const m = p.title.match(PART_RE); return m && colKey(m[1]) === colKey(book.title); });
+            commit(parts.map((p) => bookChange(p.id, { returned: returnedAt })), `Texterna i ”${short(title)}” ${returnedAt ? "återlämnade" : "tillbaka"}`, { sync: false });
+            const back = [book, ...parts].map((x) => x.id);
+            snackbar(returnedAt ? `”${short(title)}” återlämnad. Läsningen finns kvar i Min läsning.` : `”${short(title)}” är tillbaka i biblioteket`, "Ångra",
+              () => commit(back.map((id) => bookChange(id, { returned: book.returned })), `Ångrade återlämning: ”${short(title)}”`, { sync: false }), 8000);
+          }
         }
         authorGroups({ author }).forEach((g) => expanded.add(g.key));
         if (fromScan) snackbar(`”${title}” sparad`, "Skanna nästa", () => startScan(false), 6000);
       } }
     ]
   });
+  // Stjärnan vid rubriken: min favorit. Gäller direkt på befintliga böcker, sparas med boken på nya.
+  const h = dlg.el.querySelector("h2"), star = document.createElement("button"), oth = document.createElement("small");
+  h.classList.add("with-star");
+  star.type = "button"; star.className = "fav-btn";
+  const drawStar = () => {
+    const f = book ? (bookById(book.id) || book).favBy : favBy, me = currentReader(), on = me ? f.includes(me) : f.length > 0;
+    star.textContent = on ? "★" : "☆"; star.classList.toggle("on", on);
+    star.setAttribute("aria-pressed", on); star.setAttribute("aria-label", on ? "Ta bort favorit" : "Markera som favorit"); star.title = star.getAttribute("aria-label");
+    oth.textContent = f.filter((r) => r !== me && me).map((r) => r + "s favorit").join("");
+  };
+  star.onclick = () => withReader((me) => {
+    if (book) { const on = toggleFav(book, me), cur = bookById(book.id); if (cur) cur.favBy = READERS.filter((r) => (r === me ? on : cur.favBy.includes(r))); }
+    else favBy = favBy.includes(me) ? favBy.filter((r) => r !== me) : [...favBy, me];
+    drawStar();
+  });
+  drawStar();
+  h.append(oth, star);
+  if (book && book.returned) { const p = document.createElement("p"); p.className = "muted small"; p.textContent = `Inlånad bok, återlämnad ${fmtDate(book.returned)}. Den syns bara i Min läsning och under Verktyg.`; body.prepend(p); }
 }
 
 // Bekräftelse ovanpå bokrutan: Avbryt går tillbaka till boken, Ta bort stänger även bokrutan (done).
@@ -2215,7 +2487,7 @@ function finalDeleteAll(backedUp) {
     { label: "Avbryt" },
     { label: "Radera allt", action: () => {
       if (inp.value.trim().toUpperCase() !== "RADERA") { toast("Skriv RADERA för att bekräfta"); return false; }
-      commit(books.map((b) => ({ c: "books", id: b.id, b: toData(b), a: null })), `Raderade alla ${books.length} böcker`);
+      commit([...books, ...returned].map((b) => ({ c: "books", id: b.id, b: toData(b), a: null })), `Raderade alla ${books.length} böcker`);
       toast("Alla böcker raderade");
     } }
   ] });
@@ -2230,7 +2502,7 @@ function finalDeleteAll(backedUp) {
   btn.addEventListener("pointerdown", (e) => {
     if (e.button > 0) return;
     long = false; clear();
-    timer = setTimeout(() => { timer = null; long = true; if (navigator.vibrate) navigator.vibrate(30); mode === "wish" ? startScan("add") : startScan("write"); }, 500);
+    timer = setTimeout(() => { timer = null; long = true; if (navigator.vibrate) navigator.vibrate(30); mode === "wish" ? startScan("add") : writeForm(); }, 500);
   });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) btn.addEventListener(ev, clear);
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -2246,24 +2518,29 @@ function finalDeleteAll(backedUp) {
 let scanStream = null;
 let scanning = false;
 let scanCheck = false; // "Har vi den?": bara kolla, lägg inte till
-// Skannervyns tre lägen: "add" (Skanna), "write" (Skriv in) och "check" (Har vi den?). Byte av läge stänger inte vyn.
+// Skannervyns lägen: "add" (Skanna) och "check" (Har vi den?). "write" (Skriv in) stänger skannern och öppnar formuläret.
 let scanMode = "add";
 let camProblem = ""; // varför kameran inte går att använda (visas i Skriv in)
+// Skriv in: direkt till formuläret (ISBN går att söka på där).
+function writeForm(note = "") {
+  if (!$("scanner").hidden) stopScan();
+  mode === "wish" ? editWish(null) : editBook(null);
+  if (note) toast(note);
+}
 function setScanMode(m) {
+  if (m === "write") { writeForm(); return; }
   if (m === true) m = "check"; else if (m === false || !m) m = "add";
   scanMode = m;
   scanCheck = m === "check";
   for (const b of document.querySelectorAll("#scanTabs button")) b.classList.toggle("on", b.dataset.m === m);
-  // ISBN-rutan visas i Skriv in, och i de andra lägena när kameran inte går att använda.
-  const write = m === "write" || !!camProblem;
+  // ISBN-rutan visas bara i Har vi den? när kameran inte går att använda.
+  const write = !!camProblem;
+  if (write && m === "add") { writeForm("Kameran går inte att använda. Skriv ISBN och tryck Sök, eller fyll i själv."); return; }
   $("scanWrite").hidden = !write;
   $("scanner").classList.toggle("writing", write);
   $("scanNote").hidden = !camProblem;
   $("scanNote").textContent = camProblem;
-  $("scanGo").textContent = m === "check" ? "Har vi den?" : "Sök";
-  $("scanNoIsbn").hidden = m === "check";
-  $("scanCheckGo").hidden = m === "check"; // i Skriv in kan man också bara kolla om vi har boken
-  $("scanHint").textContent = write ? (m === "check" ? "Skriv ISBN för att se om ni har boken" : "Skriv ISBN – författare och titel hämtas")
+  $("scanHint").textContent = write ? "Skriv ISBN för att se om ni har boken"
     : m === "check" ? "Har vi den? Rikta kameran mot streckkoden" : "Rikta kameran mot bokens streckkod";
   if (write && !$("scanner").hidden) setTimeout(() => $("scanIsbn").focus(), 50);
   if (!write && !$("scanner").hidden && !scanStream) startCamera();
@@ -2293,9 +2570,9 @@ function startScan(m = "add", note = "") {
   camProblem = "";
   $("scanIsbn").value = "";
   $("scanner").hidden = false;
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) camProblem = "Den här webbläsaren kan inte använda kameran. Skriv in ISBN-numret, så hämtas författare och titel.";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) camProblem = "Den här webbläsaren kan inte använda kameran. Skriv in ISBN-numret.";
   if (note) camProblem = note;
-  setScanMode(camProblem && (m === "add" || m === false) ? "write" : m);
+  setScanMode(m);
 }
 let camStarting = false;
 async function startCamera() {
@@ -2311,7 +2588,7 @@ async function startCamera() {
     if (scanStream) { scanStream.getTracks().forEach((t) => t.stop()); scanStream = null; }
     if ($("scanner").hidden) return;
     camProblem = "Kameran kunde inte startas (" + (err && err.message ? err.message : err) + "). Skriv in ISBN i stället.";
-    setScanMode(scanMode === "add" ? "write" : scanMode);
+    setScanMode(scanMode);
     return;
   }
   camStarting = false;
@@ -2323,9 +2600,9 @@ async function startCamera() {
   const tick = async () => {
     if (!scanning) return;
     try {
-      if (scanMode !== "write" && video.readyState >= 2) {
+      if (video.readyState >= 2) {
         const codes = await detector.detect(video);
-        if (codes.length && scanning && scanMode !== "write") {
+        if (codes.length && scanning) {
           const raw = codes[0].rawValue;
           if (navigator.vibrate) navigator.vibrate(60);
           stopScan();
@@ -2353,16 +2630,8 @@ $("scanClose").onclick = stopScan;
     stopScan(); onBarcode(v);
   };
   $("scanGo").onclick = go;
-  $("scanCheckGo").onclick = () => {
-    const v = $("scanIsbn").value.trim();
-    if (!v) { $("scanIsbn").focus(); return; }
-    stopScan(); scanCheck = true; onBarcode(v);
-  };
   $("scanIsbn").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-  $("scanNoIsbn").onclick = () => { stopScan(); mode === "wish" ? editWish(null) : editBook(null); };
 }
-// Äldre anrop: öppna skannervyn direkt i Skriv in.
-function manualIsbn(note) { startScan("write", note || ""); }
 
 function onBarcode(raw) {
   const isbn = normalizeIsbn(raw);
@@ -2581,7 +2850,10 @@ const H = {
   borrowedFrom: ["inlånad från", "inlanad fran", "inlånad", "inlanad", "lånad från", "lanad fran", "borrowed from"],
   shelf: ["hylla", "rum / hylla", "rum/hylla", "placering", "shelf"],
   shelfLevel: ["hyllplan", "plan", "shelf level"],
-  gift: ["presenttips", "present", "gift"]
+  gift: ["presenttips", "present", "gift"],
+  readOn: ["läsdatum", "lasdatum", "läst datum"],
+  favBy: ["favorit", "favorit för", "favoriter"],
+  returned: ["återlämnad", "aterlamnad"]
 };
 let importTarget = "library";
 const READ_V = ["läst", "last", "ja", "j", "x", "1", "true", "sant", "read", "yes", "✓", "✔"];
@@ -2626,7 +2898,7 @@ function toRows(grid) {
   const gCol = find(H.tags), sCol = find(H.status), iCol = find(H.isbn), nCol = find(H.note);
   const lCol = find(H.language), pCol = find(H.pages), rbCol = find(H.readBy), oCol = find(H.origin), yCol = find(H.year), cCol = find(H.country);
   const seCol = find(H.series), snCol = find(H.seriesNo), loCol = find(H.loanTo), giCol = find(H.gift);
-  const boCol = find(H.borrowedFrom), shCol = find(H.shelf), slCol = find(H.shelfLevel);
+  const boCol = find(H.borrowedFrom), shCol = find(H.shelf), slCol = find(H.shelfLevel), roCol = find(H.readOn), faCol = find(H.favBy), reCol = find(H.returned);
   const hasHeader = [aCol, tCol, gCol, sCol, iCol, nCol, lCol, pCol, rbCol, oCol, yCol, seCol, snCol, loCol, cCol].some((x) => x !== null);
   if (aCol === null && tCol === null) { aCol = 0; tCol = 1; }
   else if (aCol === null) aCol = tCol === 0 ? 1 : 0;
@@ -2660,7 +2932,10 @@ function toRows(grid) {
     const borrowedFrom = cell(boCol), shelf = cell(shCol), shelfLevel = cell(slCol);
     const gift = giCol !== null && /^(ja|j|x|yes|y|1|true|sant)$/i.test(String(r[giCol] || "").trim());
     // Delvis läst vinner över "Läst av" (exporten skriver både "Delvis (120 s.)" och vem som läser).
-    out.push({ author, title, tags, read: pagesRead ? false : readBy.length ? true : read, isbn, note, language, pages, readBy, origin, country, year, series, seriesNo, loanTo, borrowedFrom, shelf, shelfLevel, pagesRead, pagesBy, gift });
+    out.push({ author, title, tags, read: pagesRead ? false : readBy.length ? true : read, isbn, note, language, pages, readBy, origin, country, year, series, seriesNo, loanTo, borrowedFrom, shelf, shelfLevel, pagesRead, pagesBy, gift,
+      // "David 2026-12, Felicia 2019"
+      readOn: cleanReadOn(Object.fromEntries(READERS.map((n) => [n, (cell(roCol).match(new RegExp(n + "\\s*:?\\s*(\\d{4}(?:-\\d{2})?)", "i")) || [])[1]]))),
+      favBy: READERS.filter((n) => cell(faCol).toLowerCase().includes(n.toLowerCase())), returned: /^ja$/i.test(cell(reCol)) });
   }
   return out;
 }
@@ -2718,8 +2993,9 @@ function planImport(rows, common, replace = false) {
   // Exakt (skiftlägesokänslig) jämförelse: normName tar bort siffror, så "Del 1" och "Del 2" skulle bli samma.
   const nk = (x) => String(x || "").trim().toLowerCase().replace(/\s+/g, " ");
   const key = (a, t) => nk(a) + "\u0000" + nk(t);
-  const index = new Map(books.map((b) => [key(b.author, b.title), b]));
-  const byIsbn = new Map(books.filter((b) => b.isbn).map((b) => [b.isbn, b]));
+  const index = new Map([...returned, ...books].map((b) => [key(b.author, b.title), b]));
+  const shelfByName = new Map(shelfCfg.rooms.flatMap((m) => [m, ...m.shelves]).map((h) => [nk(shelfName(h.id)), h.id]));
+  const byIsbn = new Map([...returned, ...books].filter((b) => b.isbn).map((b) => [b.isbn, b]));
   const seen = new Set();
   const changes = [], needPages = [], details = [];
   let added = 0, updated = 0, unchanged = 0, matched = 0, isbnHits = 0, tagAdd = 0, tagRemove = 0;
@@ -2738,7 +3014,8 @@ function planImport(rows, common, replace = false) {
         language: r.language, pages: r.pages, note: r.note, readBy: r.readBy, origin: r.origin, year: r.year,
         country: (r.country || []).length ? r.country : authorCountry(r.author),
         series: r.series, seriesNo: r.seriesNo, loanTo: r.loanTo, loanDate: r.loanTo ? now : 0,
-        borrowedFrom: r.borrowedFrom || "", shelf: r.shelf || "", shelfLevel: r.shelfLevel || "", pagesRead: r.pagesRead || 0, pagesBy: r.pagesBy || {} });
+        borrowedFrom: r.borrowedFrom || "", shelf: shelfByName.get(nk(r.shelf)) || "", shelfLevel: "", pagesRead: r.pagesRead || 0, pagesBy: r.pagesBy || {},
+        readOn: Object.fromEntries(Object.entries(r.readOn).filter(([n]) => r.readBy.includes(n) && !r.pagesBy[n] && !r.pagesRead)), favBy: r.favBy, returned: r.returned ? now : 0 });
       const id = doc(booksCol).id;
       changes.push({ c: "books", id, b: null, a: data });
       if (!data.pages || !data.year) needPages.push({ id, isbn: data.isbn, author: data.author, title: data.title });
@@ -2767,8 +3044,8 @@ function planImport(rows, common, replace = false) {
     if (r.series && r.seriesNo >= 0 && !(ex.series && ex.seriesNo >= 0)) f.seriesNo = r.seriesNo;
     if (!ex.loanTo && r.loanTo) { f.loanTo = r.loanTo; f.loanDate = now; }
     if (!ex.borrowedFrom && r.borrowedFrom) f.borrowedFrom = r.borrowedFrom;
-    if (!ex.shelf && r.shelf) f.shelf = r.shelf;
-    if (!ex.shelfLevel && r.shelfLevel) f.shelfLevel = r.shelfLevel;
+    if (!shelfPlace(ex.shelf) && shelfByName.has(nk(r.shelf))) f.shelf = shelfByName.get(nk(r.shelf));
+    if (r.favBy.length) f.favBy = [...ex.favBy, ...r.favBy];
     // Läsning läggs till per person: hela boken vinner över en del, och importen tar aldrig bort läst.
     const st = readStates(ex);
     for (const n of r.readBy || []) {
@@ -2779,6 +3056,8 @@ function planImport(rows, common, replace = false) {
     const rf = readFields(st, ex.readBy || []);
     if (!rf.readBy.length) { if (r.read === true || ex.read) rf.read = true; else rf.pagesRead = ex.pagesRead || r.pagesRead || 0; }
     Object.assign(f, rf);
+    const st2 = readStates(rf);
+    f.readOn = Object.fromEntries(Object.entries({ ...r.readOn, ...ex.readOn }).filter(([n]) => st2[n] && st2[n].full));
     if ((!ex.pages && !r.pages) || (!ex.year && !r.year)) needPages.push({ id: ex.id, isbn: ex.isbn || r.isbn, author: ex.author, title: ex.title, pages: ex.pages || r.pages, year: ex.year || r.year });
     const ch = bookChange(ex.id, f);
     if (ch) {
@@ -2804,11 +3083,12 @@ function chooseExport() {
 // Hela biblioteket exporteras med önskelistan som en andra flik.
 function exportBooks(list, withWishes = false) {
   if (typeof XLSX === "undefined") { toast("Exporten misslyckades"); return; }
-  const aoa = [["Författare", "Titel", "Taggar", "Ursprung", "Land", "Språk", "År", "Status", "Läst av", "Sidor", "ISBN", "Serie", "Del", "Utlånad till", "Inlånad från", "Hylla", "Hyllplan", "Anteckning"]].concat(
-    list.map((b) => [b.author, b.title, b.tags.join(", "), b.origin.join(", "), countriesText(b), b.language || "", b.year || "", b.read ? "Läst" : isPartial(b) ? `Delvis (${b.pagesRead} s.)` : "Oläst",
-      (b.readBy || []).map((n) => (b.pagesBy[n] ? `${n} (${b.pagesBy[n]} s.)` : n)).join(", "), b.pages || "", b.isbn || "", b.series || "", b.series && b.seriesNo >= 0 ? b.seriesNo : "", b.loanTo || "", b.borrowedFrom || "", b.shelf || "", b.shelfLevel || "", b.note || ""]));
+  const aoa = [["Författare", "Titel", "Taggar", "Ursprung", "Land", "Språk", "År", "Status", "Läst av", "Sidor", "ISBN", "Serie", "Del", "Utlånad till", "Inlånad från", "Hylla", "Anteckning", "Läsdatum", "Favorit", "Återlämnad"]].concat(
+    [...list, ...(withWishes ? returned : [])].map((b) => [b.author, b.title, b.tags.join(", "), b.origin.join(", "), countriesText(b), b.language || "", b.year || "", b.read ? "Läst" : isPartial(b) ? `Delvis (${b.pagesRead} s.)` : "Oläst",
+      (b.readBy || []).map((n) => (b.pagesBy[n] ? `${n} (${b.pagesBy[n]} s.)` : n)).join(", "), b.pages || "", b.isbn || "", b.series || "", b.series && b.seriesNo >= 0 ? b.seriesNo : "", b.loanTo || "", b.borrowedFrom || "", shelfName(b.shelf), b.note || "",
+      Object.entries(b.readOn).map(([n, v]) => `${n} ${v}`).join(", "), b.favBy.join(", "), b.returned ? "Ja" : ""]));
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws["!cols"] = [{ wch: 30 }, { wch: 45 }, { wch: 25 }, { wch: 22 }, { wch: 18 }, { wch: 10 }, { wch: 6 }, { wch: 8 }, { wch: 16 }, { wch: 7 }, { wch: 16 }, { wch: 24 }, { wch: 5 }, { wch: 16 }, { wch: 16 }, { wch: 20 }, { wch: 6 }, { wch: 40 }];
+  ws["!cols"] = [{ wch: 30 }, { wch: 45 }, { wch: 25 }, { wch: 22 }, { wch: 18 }, { wch: 10 }, { wch: 6 }, { wch: 8 }, { wch: 16 }, { wch: 7 }, { wch: 16 }, { wch: 24 }, { wch: 5 }, { wch: 16 }, { wch: 16 }, { wch: 20 }, { wch: 40 }, { wch: 24 }, { wch: 14 }, { wch: 10 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Böcker");
   const nw = withWishes ? wishes.length : 0;
@@ -3625,8 +3905,8 @@ const myList = () => (user && lists.find((l) => l.id === user.uid)) || { id: "",
 const otherReader = (me = currentReader()) => READERS.find((r) => r !== me) || "";
 const otherList = () => { const o = otherReader(); return lists.find((l) => l.reader === o && (!user || l.id !== user.uid)) || null; };
 // Böckerna i en kö, i ordning. Lästa och borttagna böcker visas inte (och försvinner ur kön nästa gång den sparas).
-const queueBooks = (l, r) => (l ? l.queue : []).map((q) => ({ q, b: bookById(q.id) })).filter((x) => x.b && !(r && readFor(x.b, r) === "all"));
-const tipsFor = (r) => (r ? bookTips.filter((t) => t.to === r && bookById(t.book)).sort((a, b) => b.at - a.at) : []);
+const queueBooks = (l, r) => (l ? l.queue : []).map((q) => ({ q, b: bookById(q.id) })).filter((x) => x.b && !x.b.returned && !(r && readFor(x.b, r) === "all"));
+const tipsFor = (r) => (r ? bookTips.filter((t) => t.to === r && bookById(t.book) && !bookById(t.book).returned).sort((a, b) => b.at - a.at) : []);
 function listFailed(err) {
   if (err && err.code === "permission-denied") toast("Kunde inte spara läslistan: databasreglerna behöver uppdateras");
   else writeFailed(err);
@@ -3912,7 +4192,8 @@ function massEdit() {
     `<div class="f-head"><span>Taggar</span></div><div class="sugg s-tags"></div>` +
     `<div class="field"><label>Nya taggar (t.ex. Deckare, -Oläst)</label><input class="in-newtags"></div>` +
     `<div class="f-head"><span>Ursprung</span></div><div class="sugg s-origin"></div>` +
-    `<div class="field"><label>Språk</label><select class="in-lang"><option value="*">(oförändrat)</option><option value="">–</option>${LANGS.map((l) => `<option>${l}</option>`).join("")}</select></div>`;
+    `<div class="field"><label>Språk</label><select class="in-lang"><option value="*">(oförändrat)</option><option value="">–</option>${LANGS.map((l) => `<option>${l}</option>`).join("")}</select></div>` +
+    (shelfCfg.on ? `<div class="field"><label>Hylla</label><select class="in-mshelf"><option value="*">(oförändrat)</option><option value="">Ingen hylla</option>${shelfCfg.rooms.flatMap((m) => [m, ...m.shelves]).map((h) => `<option value="${esc(h.id)}">${esc(shelfName(h.id))}</option>`).join("")}</select></div>` : "");
   const others = tagCounts().map((x) => x[0]).filter((t) => !META.includes(t));
   triChips(body.querySelector(".s-meta"), META, tagState, tagCount);
   triChips(body.querySelector(".s-tags"), others, tagState, tagCount);
@@ -3923,7 +4204,7 @@ function massEdit() {
     const remShow = [...[...tagState].filter(([, v]) => v === "remove").map(([k]) => k), ...typed.remove];
     const remT = remShow.map((t) => t.toLowerCase());
     const addO = [...oState].filter(([, v]) => v === "add").map(([k]) => k), remO = [...oState].filter(([, v]) => v === "remove").map(([k]) => k);
-    const lang = body.querySelector(".in-lang").value;
+    const lang = body.querySelector(".in-lang").value, shelf = shelfCfg.on ? body.querySelector(".in-mshelf").value : "*";
     const changes = list.map((b) => {
       const f = {};
       const kept = b.tags.filter((t) => !remT.includes(t.toLowerCase()));
@@ -3933,12 +4214,13 @@ function massEdit() {
       const origin = [...keptO, ...addO.filter((o) => !keptO.includes(o))];
       if (!sameVal(origin, b.origin)) f.origin = origin.length > 1 ? origin.filter((o) => o !== "Övrigt/Okänd") : origin;
       if (lang !== "*" && lang !== b.language) f.language = lang;
+      if (shelf !== "*" && !isPart(b)) f.shelf = shelf;
       return bookChange(b.id, f);
     }).filter(Boolean);
     if (!changes.length) { toast("Inget att ändra"); return false; }
     const summary = [addT.length ? "Lägg till taggar: " + addT.join(", ") : "", remShow.length ? "Ta bort taggar: " + remShow.join(", ") : "",
       addO.length ? "Lägg till ursprung: " + addO.join(", ") : "", remO.length ? "Ta bort ursprung: " + remO.join(", ") : "",
-      lang !== "*" ? "Språk: " + (lang || "–") : ""].filter(Boolean).join("\n");
+      lang !== "*" ? "Språk: " + (lang || "–") : "", shelf !== "*" ? "Hylla: " + (shelfName(shelf) || "ingen") : ""].filter(Boolean).join("\n");
     // Granskningen läggs ovanpå formuläret: Tillbaka går tillbaka till det, Spara stänger båda.
     dialog({ title: "Granska ändringar", body: `${plural(changes.length)} av ${list.length} markerade ändras.\n\n${summary}`,
       buttons: [{ label: "Tillbaka" }, { label: "Spara", action: () => {
@@ -4272,6 +4554,67 @@ function genderHtml(all) {
   }
   return h;
 }
+// ---------- Min läsning ----------
+const sumPages = (l) => l.reduce((n, b) => n + (b.pages || 0), 0);
+// Allt en läsare har läst klart: egna, inlånade och återlämnade böcker. Samlingar räknas som en bok, inte per text.
+// Återlämnade böcker, utan texterna i en återlämnad samling.
+function returnedMain() {
+  const cols = new Set(returned.filter((b) => !PART_RE.test(b.title)).map((b) => colKey(b.title)));
+  return returned.filter((b) => { const m = b.title.match(PART_RE); return !m || !cols.has(colKey(m[1])); });
+}
+function readingList(r) {
+  return [...books.filter((b) => !isPart(b)), ...returnedMain()].filter((b) => readFor(b, r) === "all");
+}
+const reading = { tab: "month", who: "", unit: "books", year: 0 };
+function readingPopup(title, get) {
+  const body = document.createElement("div");
+  body.className = "land-pop";
+  const l = get();
+  if (l.length) renderBookGroups(body, l); else body.innerHTML = `<p class="muted small">Inga böcker.</p>`;
+  const d = dialog({ title, body, buttons: [{ label: "Stäng" }], onReveal: () => reopenDialog(d, () => readingPopup(title, get)) });
+  return d;
+}
+function readingDialog() {
+  const Y = new Date().getFullYear(), st = reading;
+  if (!st.who) st.who = currentReader() || READERS[0];
+  if (!st.year) st.year = Y;
+  const body = document.createElement("div");
+  body.className = "ml";
+  const seg = (k, opts) => `<div class="segmented">${opts.map(([v, l]) => `<button type="button" data-k="${k}" data-v="${v}"${st[k] === v ? ' class="on"' : ""}>${esc(l)}</button>`).join("")}</div>`;
+  const val = (l) => (st.unit === "pages" ? sumPages(l) : l.length), sv = (n) => n.toLocaleString("sv-SE");
+  const small = (n) => (n >= 1000 ? (n / 1000).toFixed(1).replace(".", ",") + "k" : String(n));
+  const hits = (r, p) => readingList(r).filter((b) => (b.readOn[r] || "").startsWith(p));
+  const draw = () => {
+    const per = Object.fromEntries(READERS.map((r) => [r, readingList(r)]));
+    const opens = [], open = (title, get) => ` data-open="${opens.push([title, get]) - 1}" role="button" tabindex="0"`;
+    let h = `<div class="ml-top">${seg("tab", [["month", "Per månad"], ["years", "Jämför år"]])}</div><div class="ml-top">${st.tab === "month" ? seg("who", READERS.map((r) => [r, r])) : ""}${seg("unit", [["books", "Böcker"], ["pages", "Sidor"]])}</div>`;
+    const undated = (rs) => { const n = rs.map((r) => [r, per[r].filter((b) => !b.readOn[r]).length]).filter(([, k]) => k); return n.length ? `<p class="muted small">Lästa utan datum, räknas inte här: ${n.map(([r, k]) => `<span class="ml-link"${open(`Utan läsdatum – ${r}`, () => readingList(r).filter((b) => !b.readOn[r]))}>${esc(r)} ${k}</span>`).join(", ")}.</p>` : ""; };
+    if (st.tab === "month") {
+      const r = st.who, y = String(st.year), l = per[r].filter((b) => (b.readOn[r] || "").startsWith(y));
+      const first = Math.min(Y, ...per[r].map((b) => +(b.readOn[r] || "9999").slice(0, 4)));
+      const m = MONTHS.map((_, i) => l.filter((b) => b.readOn[r] === `${y}-${String(i + 1).padStart(2, "0")}`)), max = Math.max(1, ...m.map(val));
+      const only = l.filter((b) => b.readOn[r].length === 4).length, bor = l.filter(isBorrowed).length;
+      h += `<div class="ml-yr"><button type="button" data-y="-1" aria-label="Föregående år"${st.year <= first ? " disabled" : ""}>‹</button><b>${y}</b><button type="button" data-y="1" aria-label="Nästa år"${st.year >= Y ? " disabled" : ""}>›</button></div>` +
+        `<div class="ml-sum"${open(`Läst av ${r} ${y}`, () => hits(r, y))}><div><b>${sv(l.length)}</b>${l.length === 1 ? "bok" : "böcker"}</div><div><b>${sv(sumPages(l))}</b>sidor</div></div>` +
+        `<div class="ml-bars">${m.map((x, i) => `<div${x.length ? open(`Läst av ${r}, ${MONTHS[i]} ${y}`, () => hits(r, `${y}-${String(i + 1).padStart(2, "0")}`)) : ""}>${val(x) ? `<b>${small(val(x))}</b><i style="height:${Math.max(3, (100 * val(x)) / max)}px"></i>` : ""}</div>`).join("")}</div>` +
+        `<div class="ml-axis">${MONTHS.map((x) => `<span>${x}</span>`).join("")}</div>` +
+        (only || bor ? `<p class="muted small">${[only ? `${plural(only)} har bara årtal och syns inte i månaderna.` : "", bor ? `${bor} av böckerna var inlånade.` : ""].filter(Boolean).join(" ")}</p>` : "") + undated([r]);
+    } else {
+      const years = [...new Set(READERS.flatMap((r) => per[r].map((b) => (b.readOn[r] || "").slice(0, 4))).filter(Boolean))].sort().reverse();
+      const of = (r, y) => per[r].filter((b) => (b.readOn[r] || "").startsWith(y)), max = Math.max(1, ...years.flatMap((y) => READERS.map((r) => val(of(r, y)))));
+      h += `<div class="ml-leg">${READERS.map((r, i) => `<span class="c${i}"><i></i>${esc(r)}</span>`).join("")}</div>` + (years.length ? years.map((y) => `<div class="ml-cmp"><b>${y}</b><div>${READERS.map((r, i) => { const n = val(of(r, y));
+        return `<div class="ml-line c${i}"${n ? open(`Läst av ${r} ${y}`, () => hits(r, y)) : ""}><span class="bt"><i style="width:${n ? Math.max(2, (100 * n) / max) : 0}%"></i></span><span class="n">${sv(n)}</span></div>`; }).join("")}</div></div>`).join("")
+        : `<p class="muted small">Inga böcker har läsdatum ännu. Det fylls i när en bok markeras som läst, och går att skriva in på äldre böcker i bokrutan.</p>`) + undated(READERS);
+    }
+    body.innerHTML = h;
+    body.querySelectorAll("[data-k]").forEach((b) => { b.onclick = () => { st[b.dataset.k] = b.dataset.v; draw(); }; });
+    body.querySelectorAll("[data-y]").forEach((b) => { b.onclick = () => { st.year += +b.dataset.y; draw(); }; });
+    body.querySelectorAll("[data-open]").forEach((el) => { const [t, get] = opens[+el.dataset.open]; el.onclick = () => readingPopup(t, get); el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); readingPopup(t, get); } }; });
+  };
+  draw();
+  const d = dialog({ title: "Min läsning", body, buttons: [{ label: "Stäng" }], onReveal: () => reopenDialog(d, readingDialog) });
+  return d;
+}
 function renderStats() {
   // Statistiken följer filtren (kategori, läst-status, språk, ursprung, taggar), men inte sökrutan.
   // Inlånade böcker räknas inte som ägda och är inte med i statistiken.
@@ -4308,6 +4651,9 @@ function renderStats() {
   // lästa sidor i delvis lästa) av bibliotekets sidor inom filtret; böcker utan sidantal räknas inte.
   // Antal: helt lästa, i parentes helt lästa + delvis lästa (parentesen visas bara om personen har delvis lästa böcker).
   // Samlingar med texter räknas per läsare ur texterna (helt läst = alla texter lästa, annars delvis med texternas sidor).
+  // Min läsning räknar all läsning med datum, även inlånade och återlämnade böcker, oberoende av filtren.
+  { const me = currentReader() || READERS[0], y = String(new Date().getFullYear()), l = readingList(me).filter((b) => (b.readOn[me] || "").startsWith(y));
+    html += `<div class="ml-entry"${act(readingDialog)}><span>Min läsning<small>${l.length ? `${plural(l.length)} i år${sumPages(l) ? ` · ${fmt(sumPages(l))} sidor` : ""}` : "Läst per månad och år"}</small></span><i>›</i></div>`; }
   html += `<h3>Läst per person</h3><div class="readers">` + READERS.map((r) => {
     const cols = sb.filter(isCollection), plain = sb.filter((b) => !isCollection(b));
     const colR = cols.map((c) => [c, colReading(c, r)]).filter(([, x]) => x.any);
@@ -4479,7 +4825,7 @@ function renderBookGroups(body, list, close) {
       const r = document.createElement("button");
       r.className = "land-book";
       const st = b.read ? "Läst" : isPartial(b) ? "Delvis" : "";
-      r.innerHTML = `<span>${esc(b.title || "(utan titel)")}</span>${b.year ? `<small>${b.year}</small>` : ""}${isBorrowed(b) ? `<small>Inlånad</small>` : ""}${st ? `<small class="lb-read">${st}</small>` : ""}`;
+      r.innerHTML = `<span>${esc(b.title || "(utan titel)")}</span>${b.year ? `<small>${b.year}</small>` : ""}${b.returned ? `<small>Återlämnad</small>` : isBorrowed(b) ? `<small>Inlånad</small>` : ""}${st ? `<small class="lb-read">${st}</small>` : ""}`;
       r.onclick = () => editBook(b); // listan ligger kvar under bokrutan
       body.appendChild(r);
     }

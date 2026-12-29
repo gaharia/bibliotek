@@ -436,6 +436,54 @@
   .q-row { padding: 6px 0; border-bottom: 1px solid var(--divider); background: var(--surface); }
   .q-n { width: 24px; flex-shrink: 0; font-size: 13px; color: var(--on-variant); font-variant-numeric: tabular-nums; }
   .q-row .icon-btn { width: 40px; }
+  /* Favorit */
+  .fav { color: #E0A800; }
+  h2.with-star { display: flex; align-items: center; gap: 8px; }
+  h2.with-star small { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--on-variant); }
+  .fav-btn { border: 0; background: none; padding: 0 4px; font: inherit; line-height: 1; color: var(--grey); cursor: pointer; }
+  .fav-btn.on { color: #E0A800; }
+  .returned-btn[hidden] { display: none; }
+  /* Läsdatum */
+  .rd-date { display: grid; grid-template-columns: 54px 66px 90px 28px; gap: 6px; align-items: center; margin-top: 6px; font-size: 14px; color: var(--on-variant); }
+  .rd-date input, .rd-date select { height: 36px; width: 100%; min-width: 0; border: 1px solid var(--outline); border-radius: 4px; background: transparent; color: var(--on-surface); font: inherit; font-size: 16px; text-align: center; padding: 0 4px; }
+  .rd-date select option { background: var(--surface-2); color: var(--on-surface); }
+  .rd-x { border: 0; background: none; height: 32px; color: var(--on-variant); font-size: 14px; cursor: pointer; }
+  /* Hyllor */
+  .shelf-row { margin-top: 8px; }
+  .sh-on { display: flex; align-items: center; justify-content: space-between; font-size: 16px; color: var(--on-surface); }
+  .sh-on .segmented { margin: 0; }
+  .sh-on .segmented button { height: 32px; padding: 0 14px; font-size: 13px; }
+  .sh-room { display: flex; align-items: center; margin-top: 16px; }
+  .sh-room h3 { flex: 1; font-size: 13px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--primary); margin: 0; }
+  .sh-room .icon-btn, .sh-row .icon-btn { width: 36px; height: 36px; color: var(--grey); }
+  .sh-n { border: 0; background: none; font: inherit; font-size: 13px; color: var(--on-variant); cursor: pointer; }
+  .sh-row { display: flex; align-items: center; min-height: 44px; border-bottom: 1px solid var(--divider); }
+  .sh-row small { font-size: 13px; color: var(--on-variant); padding: 0 6px; }
+  .sh-name { flex: 1; min-width: 0; border: 0; background: none; padding: 10px 0; font: inherit; font-size: 16px; text-align: left; color: var(--on-surface); cursor: pointer; }
+  .sh-add { display: block; margin-left: -12px; }
+  .sh-addroom { margin-top: 12px; }
+  /* Min läsning */
+  .ml-entry { display: flex; align-items: center; background: var(--surface-2); border-radius: 16px; padding: 12px 14px; margin: 12px 0 0; font-size: 15px; color: var(--on-surface); cursor: pointer; }
+  .ml-entry span { flex: 1; } .ml-entry small { display: block; font-size: 12px; color: var(--on-variant); } .ml-entry i { font-style: normal; font-size: 22px; color: var(--primary); }
+  .ml-top { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+  .ml-top .segmented { margin: 0; } .ml-top .segmented button { height: 32px; padding: 0 12px; font-size: 13px; }
+  .ml-yr { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--on-surface); }
+  .ml-yr b { font-size: 20px; font-weight: 500; min-width: 56px; text-align: center; }
+  .ml-yr button { width: 44px; height: 40px; border: 0; background: none; font-size: 24px; color: var(--primary); cursor: pointer; } .ml-yr button:disabled { opacity: .3; cursor: default; }
+  .ml-sum { display: grid; grid-template-columns: 1fr 1fr; text-align: center; font-size: 12px; color: var(--on-variant); margin: 6px 0 14px; cursor: pointer; }
+  .ml-sum b { display: block; font-size: 24px; font-weight: 500; color: var(--on-surface); }
+  .ml-bars, .ml-axis { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; }
+  .ml-bars { height: 120px; border-bottom: 1px solid var(--divider); }
+  .ml-bars > div { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; } .ml-bars > [data-open] { cursor: pointer; }
+  .ml-bars b { font-size: 11px; font-weight: 500; color: var(--on-surface); white-space: nowrap; } .ml-bars i { display: block; width: 100%; background: var(--primary); border-radius: 3px 3px 0 0; }
+  .ml-axis { font-size: 10px; text-align: center; color: var(--on-variant); margin-top: 3px; }
+  .ml-link { text-decoration: underline; cursor: pointer; }
+  .ml-leg { display: flex; gap: 14px; font-size: 12px; color: var(--on-variant); margin: 4px 0; } .ml-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 5px; margin-right: 5px; }
+  .ml .c0 i { background: var(--primary); } .ml .c1 i { background: var(--secondary); }
+  .ml-cmp { display: grid; grid-template-columns: 44px 1fr; align-items: center; margin: 10px 0; font-size: 13px; color: var(--on-surface); } .ml-cmp > b { font-weight: 500; }
+  .ml-line { display: flex; align-items: center; gap: 8px; min-height: 20px; } .ml-line[data-open] { cursor: pointer; }
+  .ml-line .bt { flex: 1; height: 10px; border-radius: 5px; background: var(--divider); overflow: hidden; } .ml-line .bt i { display: block; height: 100%; border-radius: 5px; }
+  .ml-line .n { min-width: 48px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
   .q-del { color: var(--grey); }
   .q-grip { color: var(--grey); touch-action: none; cursor: grab; }
   .q-row.drag { position: relative; z-index: 2; box-shadow: 0 4px 16px rgba(0,0,0,.35); border-radius: 8px; }
@@ -502,9 +550,6 @@
   .field-row .field.grow { flex: 3; min-width: 150px; }
   .field-row .field.narrow { flex: 1; min-width: 64px; max-width: 90px; }
   .field-row .field.narrow2 { flex: 1; min-width: 130px; max-width: 160px; }
-  .field-row .field.shelf-level { flex: 0 0 64px; min-width: 64px; max-width: 64px; }
-  .field.shelf-level label { left: 50%; transform: translateX(-50%); white-space: nowrap; }
-  .field.shelf-level input, .field.shelf-level input:focus { text-align: center; padding: 0 4px; }
   .field input[type=date] { padding: 0 8px; color-scheme: inherit; }
   :root[data-theme="dark"] .field input[type=date]::-webkit-calendar-picker-indicator { filter: invert(1); opacity: .8; }
   .actions.stacked { flex-direction: column; align-items: flex-end; gap: 2px; }
@@ -560,7 +605,7 @@
     <div class="scan-write" id="scanWrite" hidden>
       <div class="note" id="scanNote" hidden></div>
       <div class="field"><label>ISBN</label><input id="scanIsbn" inputmode="numeric" autocomplete="off" maxlength="20" enterkeyhint="search"></div>
-      <div class="sw-actions"><button class="btn-text" id="scanNoIsbn">Fyll i utan ISBN</button><span class="sp"></span><button class="btn-text" id="scanCheckGo">Har vi den?</button><button class="btn-text" id="scanGo">Sök</button></div>
+      <div class="sw-actions"><span class="sp"></span><button class="btn-text" id="scanGo">Har vi den?</button></div>
     </div>
     <div class="scan-frame"></div>
     <div class="scan-bar">
