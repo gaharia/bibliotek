@@ -263,14 +263,27 @@ $("loginBtn").onclick = async () => {
   }
 };
 
+let soonTimer = 0;
+const refreshSoon = () => { if (!soonTimer) soonTimer = setTimeout(refreshAll, 50); };
+// Bara synkstatusen har ändrats: skriv om den utan att rita om listan.
+function showSync() {
+  const c = $("count"), old = c.querySelector(".sync");
+  if (old) old.remove();
+  if (syncState) c.insertAdjacentHTML("beforeend", `<span class="sync"> · ${esc(syncState)}</span>`);
+}
 function listen() {
+  let loaded = false;
   unsubscribe = onSnapshot(booksCol, { includeMetadataChanges: true }, (snap) => {
-    const all = snap.docs.map((d) => fromDoc(d.id, d.data()));
-    books = all.filter((b) => !b.returned); returned = all.filter((b) => b.returned);
-    updateOrgNames();
-    if (snap.docChanges().length) dataVer++; // bara riktiga ändringar, inte när synkstatusen ändras
+    const changed = !loaded || snap.docChanges().length > 0; // bara riktiga ändringar, inte när synkstatusen ändras
+    loaded = true;
+    if (changed) {
+      const all = snap.docs.map((d) => fromDoc(d.id, d.data()));
+      books = all.filter((b) => !b.returned); returned = all.filter((b) => b.returned);
+      updateOrgNames();
+      dataVer++;
+    }
     syncState = snap.metadata.hasPendingWrites ? "sparar …" : (snap.metadata.fromCache ? (navigator.onLine ? "synkar …" : "offline") : "");
-    refreshAll();
+    if (changed) refreshAll(); else showSync();
     if (!snap.metadata.fromCache) checkBackup();
     if (!unsubscribeWishes) listenWishes();
     if (!unsubscribeLists) listenLists();
@@ -290,7 +303,7 @@ function listenWishes() {
   unsubscribeWishes = onSnapshot(wishCol, (snap) => {
     wishes = snap.docs.map((d) => wishFromDoc(d.id, d.data()));
     if (snap.docChanges().length) dataVer++;
-    refreshAll();
+    refreshSoon();
   }, (err) => {
     if (!err || err.code !== "permission-denied") toast("Synkfel (önskelista): " + (err && err.message ? err.message : err));
   });
@@ -314,11 +327,11 @@ function listenLists() {
       const own = myList(), r = currentReader();
       if (!own.reader && r && !lists.some((l) => l.reader === r)) saveList({ reader: r });
     }
-    if (snap.docChanges().length || !snap.docs.length) refreshAll();
+    if (snap.docChanges().length || !snap.docs.length) refreshSoon();
   }, denied);
   const b = onSnapshot(tipsCol, (snap) => {
     bookTips = snap.docs.map((d) => { const x = d.data() || {}; return { id: d.id, book: String(x.book || ""), to: String(x.to || ""), from: String(x.from || ""), note: String(x.note || ""), at: Number(x.at) || 0 }; });
-    if (snap.docChanges().length) refreshAll();
+    if (snap.docChanges().length) refreshSoon();
   }, (err) => { if (!err || err.code !== "permission-denied") denied(err); });
   unsubscribeLists = () => { a(); b(); };
 }
@@ -333,7 +346,7 @@ function listenSettings() {
     shelfCfg = { on: !!x.on, rooms: (Array.isArray(x.rooms) ? x.rooms : []).filter((o) => o && o.id)
       .map((o) => ({ ...item(o), shelves: (Array.isArray(o.shelves) ? o.shelves : []).filter((h) => h && h.id).map(item) })) };
     if (!snap.metadata.fromCache || d) shelvesReady = true;
-    if (snap.docChanges().length) refreshAll();
+    if (snap.docChanges().length) refreshSoon();
   }, (err) => {
     if (err && err.code === "permission-denied") { shelvesDenied = true; shelfCfg = { on: false, rooms: [] }; }
     else toast("Synkfel (hyllor): " + (err && err.message ? err.message : err));
@@ -836,7 +849,7 @@ let sortMode = "author";
 try { const v = localStorage.getItem(SORT_KEY); if (SORTS.some(([k]) => k === v)) sortMode = v; } catch (e) {}
 let loanOnly = false;               // bara utlånade böcker
 let borrowedOnly = false;           // bara inlånade böcker
-let dupOnly = false;                // böcker vars titel finns på fler än en post
+let dupOnly = false;                // böcker vars författare och titel finns på fler än en post
 const favFilter = new Set();         // favoriter för någon av de valda läsarna
 let awardOnly = false;              // bara prisbelönta författare
 const missingFilter = new Set();    // böcker som saknar någon av dessa uppgifter
@@ -908,9 +921,10 @@ function countryCode(s) {
 }
 const parseCountries = (s) => [...new Set(String(s || "").split(/[,;/&]| och | and /).map(countryCode).filter(Boolean))];
 // Samma land för alla böcker av en författare: nya böcker ärver det som redan finns.
-const authorCountry = (author) => { const b = String(author || "").trim() && books.find((x) => x.country.length && sameAuthor(x.author, author)); return b ? [...b.country] : []; };
+// Gäller inte antologier: de har olika författare, så landet får inte smitta mellan dem.
+const authorCountry = (author) => { const b = String(author || "").trim() && !ANTHOLOGY.includes(normName(author)) && books.find((x) => x.country.length && sameAuthor(x.author, author)); return b ? [...b.country] : []; };
 // Övriga böcker av samma författare som har ett annat land (för att hålla landet lika per författare).
-const otherCountryChanges = (author, country, exceptId) => country.length ? books.filter((x) => x.id !== exceptId && sameAuthor(x.author, author) && !sameVal(x.country, country))
+const otherCountryChanges = (author, country, exceptId) => country.length && !ANTHOLOGY.includes(normName(author)) ? books.filter((x) => x.id !== exceptId && sameAuthor(x.author, author) && !sameVal(x.country, country))
   .map((x) => bookChange(x.id, { country })).filter(Boolean) : [];
 let countryListMade = false;
 function ensureCountryList() {
@@ -1014,7 +1028,7 @@ function sortByAuthor(list) {
     yearCmp(a, b) || titleCmp(a, b));
 }
 
-// Dubbletter: samma titel på minst två poster, oavsett författare, skiljetecken och accenter. "(i Samlingen)" räknas inte
+// Dubbletter: samma titel och minst en gemensam författare på två poster, oavsett namnordning, skiljetecken och accenter. "(i Samlingen)" räknas inte
 // som del av titeln, men en text med samma namn som sin egen samling är ingen dubblett.
 let dupCache = { books: null };
 function dupIds() {
@@ -1024,9 +1038,11 @@ function dupIds() {
     const c = collectionOf(b), k = key(c ? partTitle(b) : b.title);
     if (!k || (c && key(c.title) === k)) continue;
     if (!by.has(k)) by.set(k, []);
-    by.get(k).push(b.id);
+    by.get(k).push(b);
   }
-  dupCache = { books, ids: new Set([...by.values()].filter((l) => l.length > 1).flat()) };
+  const ids = new Set(), who = (b) => { const n = personNames(b).map(normName); return n.length ? n : [normName(b.author)]; };
+  for (const l of by.values()) for (const b of l.length > 1 ? l : []) if (l.some((x) => x !== b && who(x).some((n) => who(b).includes(n)))) ids.add(b.id);
+  dupCache = { books, ids };
   return dupCache.ids;
 }
 // Läst-filtret (Alla / Olästa / Delvis / Lästa, ev. för en läsare).
@@ -1036,6 +1052,17 @@ function statusMatch(b) {
   // Delvis utan läsare: någon har läst en del (för samlingar per läsare, även om den andra läst allt).
   if (statusFilter === "partial") return statusReader ? readFor(b, statusReader) === "part" : isPartial(b) || READERS.some((r) => readFor(b, r) === "part");
   return true;
+}
+let textCache = {};
+function searchText(b) {
+  if (textCache.books !== books || textCache.shelf !== shelfCfg || textCache.org !== orgNames) textCache = { books, shelf: shelfCfg, org: orgNames, m: new WeakMap() };
+  let t = textCache.m.get(b);
+  if (t === undefined) {
+    t = [b.author, displayAuthor(b.author), b.title, ...b.tags, ...b.origin, ...b.country.map(countryName), b.note, ...(b.readBy || []), b.series, b.loanTo, b.borrowedFrom,
+      shelfCfg.on ? shelfName(shelfOf(b)) : ""].map(fold).join("\n");
+    textCache.m.set(b, t);
+  }
+  return t;
 }
 function matches(b, q) {
   if (selectedMeta.size && !b.tags.some((t) => selectedMeta.has(t))) return false;
@@ -1058,9 +1085,7 @@ function matches(b, q) {
   return queryMatch(q, (t) => {
     const sp = specialTerm(t);
     if (sp) return sp(b);
-    const f = fold(t), has = (x) => fold(x).includes(f);
-    return has(b.author) || has(displayAuthor(b.author)) || has(b.title) || (b.isbn || "").includes(t) || b.tags.some(has) || b.origin.some(has) || b.country.some((c) => has(countryName(c))) ||
-      has(b.note) || (b.readBy || []).some(has) || has(b.series) || has(b.loanTo) || has(b.borrowedFrom) || (shelfCfg.on && has(shelfName(shelfOf(b))));
+    return searchText(b).includes(fold(t)) || (b.isbn || "").includes(t);
   });
 }
 // Särskilda sökord: år ("1900-1950", ">1900", "<1800"), sidor (">500 s", "<150 s", "200-300 s") och "läst"/"oläst".
@@ -1203,7 +1228,7 @@ function clearFilters() {
   syncStatusUI();
   renderChips(); renderList();
 }
-// Filterpanel: Läst, Typ, Ursprung (något av), Taggar (alla valda), Land, Språk och Övrigt.
+// Filterpanel: Läst, Typ, Taggar (alla valda), Ursprung (något av), Land, Språk och Övrigt.
 // Tryck en gång = visa bara dessa, två gånger = filtrera bort dem, tre gånger = av.
 // Rubrikerna i filterpanelen fälls ut/in; Land och Övrigt är stängda från början. Valet gäller tills appen laddas om.
 const filterOpen = { "Läst": true, "Typ": true, "Ursprung": true, "Taggar": true, "Land": false, "Språk": false, "Övrigt": false };
@@ -1267,9 +1292,9 @@ function openFilters() {
       if (!entries.length) g.innerHTML = `<p class="muted">Inga ännu.</p>`;
       body.appendChild(g);
     };
-    section("Ursprung", "1 tryck: visa · 2: dölj · 3: av", originCounts(), selectedOrigins, excludedOrigins);
     const tags = tagCounts().filter(([t]) => !META.includes(t));
     section("Taggar", "1 tryck: visa (alla valda) · 2: dölj · 3: av", tags, selectedTags, excludedTags);
+    section("Ursprung", "1 tryck: visa · 2: dölj · 3: av", originCounts(), selectedOrigins, excludedOrigins);
     section("Land", "1 tryck: visa · 2: dölj · 3: av", countryCounts(), selectedCountries, excludedCountries, countryName);
     // Språk: ett val åt gången
     const lgOpen = head("Språk", "", langFilter !== "all" ? 1 : 0);
@@ -1295,7 +1320,7 @@ function openFilters() {
     toggleChip(`Inlånade (${books.filter(isBorrowed).length})`, borrowedOnly, () => { borrowedOnly = !borrowedOnly; });
     toggleChip(`Prisbelönta (${books.filter((b) => b.awards.length).length})`, awardOnly, () => { awardOnly = !awardOnly; });
     // Dubbletter söks i hela biblioteket, så typ- och läst-filtren nollställs när det slås på.
-    toggleChip(`Dubbletter på titel (${dupIds().size})`, dupOnly, () => { dupOnly = !dupOnly; if (dupOnly) { selectedMeta.clear(); statusFilter = "all"; statusReader = null; langFilter = "all"; } });
+    toggleChip(`Dubbletter (${dupIds().size})`, dupOnly, () => { dupOnly = !dupOnly; if (dupOnly) { selectedMeta.clear(); statusFilter = "all"; statusReader = null; langFilter = "all"; } });
     for (const [k, label] of MISSING) toggleChip(`Saknar ${label} (${books.filter((b) => isMissing(b, k)).length})`, missingFilter.has(k),
       () => { missingFilter.has(k) ? missingFilter.delete(k) : missingFilter.add(k); });
     if (oOpen) body.appendChild(og);
@@ -1425,21 +1450,40 @@ function groupCounts(list) {
 }
 // Listans urval: delar visas när Samlingstexter är på eller vid sökning. Annars visas bara samlingen, utom när
 // ett filter träffar delar men inte deras samling: då visas samlingen och de träffade delarna.
+let lastHit = []; // alla träffar i senaste urvalet, även samlingstexter som inte visas
 function visibleBooks(q) {
-  const hit = books.filter((b) => matches(b, q));
+  const hit = lastHit = books.filter((b) => matches(b, q));
   if (showParts || q || dupOnly) return hit;
   const set = new Set(hit), out = hit.filter((b) => !isPart(b));
   for (const b of hit) if (isPart(b)) { const c = collectionOf(b); if (!set.has(c)) { out.push(b); if (statusMatch(c) && !out.includes(c)) out.push(c); } }
   return out;
 }
+// Ritar listan: först det som syns (och en skärm till), resten i korta bitar så att appen svarar under tiden.
+// items är funktioner som lägger sina rader i ett fragment. En ny ritning avbryter den gamla.
+let fillJob = 0;
+function fillList(list, items, scroll) {
+  const job = fillJob;
+  let i = 0;
+  const some = (n) => { const f = document.createDocumentFragment(); for (const end = Math.min(items.length, i + n); i < end; i++) items[i](f); list.appendChild(f); };
+  do some(30); while (i < items.length && list.scrollHeight < scroll + 2 * list.clientHeight);
+  list.scrollTop = scroll;
+  const more = () => {
+    if (job !== fillJob) return;
+    const t = performance.now();
+    while (i < items.length && performance.now() - t < 12) some(10);
+    if (i < items.length) setTimeout(more, 0);
+  };
+  if (i < items.length) setTimeout(more, 0);
+}
 function renderList() {
+  fillJob++;
   if (mode === "wish") { renderWishList(); return; }
   if (mode === "stats") { renderStats(); return; }
   if (mode === "queue") { renderQueue(); return; }
   const q = query.toLowerCase();
   const filtered = visibleBooks(q);
   const list = $("list");
-  const scroll = list.scrollTop;
+  const scroll = list.scrollTop, items = [];
   list.innerHTML = "";
 
   const sortBy = dupOnly ? "title" : sortMode; // dubbletter visas bredvid varandra
@@ -1460,6 +1504,7 @@ function renderList() {
     const groupName = new Map([...gmap.entries()].map(([k, g]) => [k, g.name]));
     for (const [k, gb] of groups) {
       const open = q !== "" || expanded.has(k);
+      items.push((list) => {
       const h = document.createElement("div");
       h.className = "header" + (open ? " open" : "");
       const allSel = selectMode && gb.every((b) => selected.has(b.id));
@@ -1470,13 +1515,15 @@ function renderList() {
       else addTipsButton(h, groupName.get(k));
       h.onclick = () => { if (query) return; expanded.has(k) ? expanded.delete(k) : expanded.add(k); renderList(); };
       list.appendChild(h);
-      if (open) { const al = awardLine(gb.filter((b) => authorGroups(b)[0].key === k), k); if (al) list.appendChild(al); for (const b of gb) list.appendChild(bookRow(b, true)); }
+      if (open) { const al = awardLine(gb.filter((b) => authorGroups(b)[0].key === k), k); if (al) list.appendChild(al); }
+      });
+      if (open) for (const b of gb) items.push((list) => list.appendChild(bookRow(b, true)));
     }
   } else {
     const cmp = sortBy === "title" ? titleCmp : sortBy === "year" ? (a, b) => yearCmp(a, b) || titleCmp(a, b) : (a, b) => b.added - a.added;
     const sorted = filtered.slice().sort(cmp);
     currentSelection = sorted;
-    for (const b of sorted) list.appendChild(bookRow(b, false));
+    for (const b of sorted) items.push((list) => list.appendChild(bookRow(b, false)));
   }
 
   if (!books.length) {
@@ -1485,9 +1532,9 @@ function renderList() {
     e.textContent = "Inga böcker ännu.\n\nImportera en Excelfil via menyn (⋮) eller tryck på Lägg till för att skanna en streckkod (håll in för att skriva in).";
     list.appendChild(e);
   }
-  list.scrollTop = scroll;
+  fillList(list, items, scroll);
   // Räknaren följer statistiken: delar räknas för sig ("+12 texter ur samlingar").
-  const fb = filtered.filter((b) => !isPart(b)), np = books.filter((b) => matches(b, q) && isPart(b)).length;
+  const fb = filtered.filter((b) => !isPart(b)), np = lastHit.filter(isPart).length;
   $("count").innerHTML = `${plural(fb.length).replace(/ böcker| bok/, "")} av ${plural(books.filter((b) => !isPart(b)).length)}` +
     (np ? ` (+${np} ${np === 1 ? "text" : "texter"} ur samlingar)` : "") + ` · ${fb.filter((b) => b.read).length} lästa` +
     (sortBy !== "author" ? ` · sorterat på ${SORTS.find((x) => x[0] === sortBy)[1].toLowerCase()}` : "") +
@@ -1496,6 +1543,7 @@ function renderList() {
 }
 
 function refreshAll() {
+  clearTimeout(soonTimer); soonTimer = 0;
   { const top = [...document.querySelectorAll("#phone > .scrim")].pop(); if (top && top._checkReveal) setTimeout(top._checkReveal, 0); }
   const wish = mode === "wish", queue = mode === "queue", stats = mode === "stats" || queue; // stats: vyer utan sökrad och antal
   document.querySelector(".appbar h1").textContent = wish ? "Önskelista" : queue ? "Läslista" : stats ? "Statistik" : "Bibliotek";
@@ -2208,7 +2256,7 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
     fetchBtn.textContent = n || y || (inP.value && inY.value) ? "Hämta sidor och år" : "Hittade inget";
   };
   // Ursprung: samma som författarens andra böcker, annars Wikidata.
-  const sameAuthorOrigin = (a) => { const o = books.find((x) => x.origin.length && sameAuthor(x.author, a)); return o ? o.origin : null; };
+  const sameAuthorOrigin = (a) => { const o = !ANTHOLOGY.includes(normName(a)) && books.find((x) => x.origin.length && sameAuthor(x.author, a)); return o ? o.origin : null; };
   const fetchO = fO.querySelector(".fetch-origin");
   fetchO.onclick = async () => {
     const a = inA.value.trim();
@@ -2260,7 +2308,11 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   const tagEls = [...body.children].slice(tagStart);
   if (picker) dateBox.after(picker.row);
   // Ny bok: metataggarna väljs före ursprunget.
-  if (!book) fO.before(...tagEls.slice(0, 2));
+  if (!book) {
+    fO.before(...tagEls.slice(0, 2));
+    // Sedan: läst (med läst av och läsdatum), rum och hylla, anteckning, taggar, ursprung, land, utlånad/inlånad.
+    for (const el of [sw, who, dateBox, picker && picker.row, fNote, fG, ...tagEls.slice(2), fO, fC, loanRow, borRow]) if (el) body.appendChild(el);
+  }
   inG.addEventListener("input", () => { markTags(); growTags(); });
   markTags();
   requestAnimationFrame(growTags);
@@ -2322,8 +2374,8 @@ function editBook(book, prefill = null, prefillIsbn = "", fromScan = false, from
   // Befintliga böcker: Om boken överst, sedan läst, sedan taggar och därefter övriga uppgifter i vanlig ordning.
   // Nya böcker behåller ordningen med författare och titel först.
   if (book) {
-    const rest = [fA, fT, fI, langRow, serRow, fO, fC, fNote, loanRow, borRow];
-    for (const el of [about, wiki, gr, av, sw, who, dateBox, picker && picker.row, fG, ...tagEls, ...rest].filter(Boolean)) body.appendChild(el);
+    const rest = [fA, fT, fI, langRow, serRow, fO, fC, loanRow, borRow];
+    for (const el of [about, wiki, gr, av, sw, who, dateBox, picker && picker.row, fNote, fG, ...tagEls, ...rest].filter(Boolean)) body.appendChild(el);
   }
 
   const dlg = dialog({
@@ -2473,7 +2525,7 @@ function confirmDeleteAll() {
     buttons: [
       { label: "Avbryt" },
       { label: "Utan kopia", action: () => setTimeout(() => finalDeleteAll(false), 50) },
-      { label: "Ladda ner kopia", action: () => { exportBooks(sortByAuthor(books), true); setTimeout(() => finalDeleteAll(true), 600); } }
+      { label: "Ladda ner kopia", action: () => needXlsx().then(() => { exportBooks(sortByAuthor(books), true); setTimeout(() => finalDeleteAll(true), 600); }).catch(() => toast("Kopian kunde inte skapas. Inget är raderat.")) }
     ] });
 }
 function finalDeleteAll(backedUp) {
@@ -2860,12 +2912,24 @@ const READ_V = ["läst", "last", "ja", "j", "x", "1", "true", "sant", "read", "y
 const UNREAD_V = ["oläst", "olast", "nej", "n", "0", "false", "falskt", "unread", "no"];
 const norm = (s) => String(s ?? "").trim().toLowerCase().replace(/:$/, "");
 
+let xlsxLoad = null;
+function needXlsx() {
+  if (typeof XLSX !== "undefined") return Promise.resolve();
+  return xlsxLoad = xlsxLoad || new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    s.onload = ok;
+    s.onerror = () => { xlsxLoad = null; s.remove(); fail(new Error("Excel-läsaren kunde inte laddas.")); };
+    document.head.appendChild(s);
+  });
+}
+setTimeout(() => needXlsx().catch(() => {}), 6000); // finns då även offline
 $("importInput").onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
   try {
-    if (typeof XLSX === "undefined") throw new Error("Excel-läsaren kunde inte laddas.");
+    await needXlsx();
     const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
     // En hel export har två flikar: Böcker och Önskelista. Välj fliken som hör till det man importerar.
     const want = importTarget === "wish" ? /^önskelista$/i : /^böcker$/i;
@@ -2992,7 +3056,7 @@ function previewImport(plan, run) {
 function planImport(rows, common, replace = false) {
   // Exakt (skiftlägesokänslig) jämförelse: normName tar bort siffror, så "Del 1" och "Del 2" skulle bli samma.
   const nk = (x) => String(x || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const key = (a, t) => nk(a) + "\u0000" + nk(t);
+  const key = (a, t) => nk(naturalName(a)) + "\u0000" + nk(t); // "Boye, Karin" = "Karin Boye"
   const index = new Map([...returned, ...books].map((b) => [key(b.author, b.title), b]));
   const shelfByName = new Map(shelfCfg.rooms.flatMap((m) => [m, ...m.shelves]).map((h) => [nk(shelfName(h.id)), h.id]));
   const byIsbn = new Map([...returned, ...books].filter((b) => b.isbn).map((b) => [b.isbn, b]));
@@ -3082,7 +3146,7 @@ function chooseExport() {
 
 // Hela biblioteket exporteras med önskelistan som en andra flik.
 function exportBooks(list, withWishes = false) {
-  if (typeof XLSX === "undefined") { toast("Exporten misslyckades"); return; }
+  if (typeof XLSX === "undefined") { needXlsx().then(() => exportBooks(list, withWishes)).catch(() => toast("Exporten misslyckades")); return; }
   const aoa = [["Författare", "Titel", "Taggar", "Ursprung", "Land", "Språk", "År", "Status", "Läst av", "Sidor", "ISBN", "Serie", "Del", "Utlånad till", "Inlånad från", "Hylla", "Anteckning", "Läsdatum", "Favorit", "Återlämnad"]].concat(
     [...list, ...(withWishes ? returned : [])].map((b) => [b.author, b.title, b.tags.join(", "), b.origin.join(", "), countriesText(b), b.language || "", b.year || "", b.read ? "Läst" : isPartial(b) ? `Delvis (${b.pagesRead} s.)` : "Oläst",
       (b.readBy || []).map((n) => (b.pagesBy[n] ? `${n} (${b.pagesBy[n]} s.)` : n)).join(", "), b.pages || "", b.isbn || "", b.series || "", b.series && b.seriesNo >= 0 ? b.seriesNo : "", b.loanTo || "", b.borrowedFrom || "", shelfName(b.shelf), b.note || "",
@@ -3520,7 +3584,7 @@ function askImportWishes(rows) {
 
 function exportWishes() {
   if (!wishes.length) { toast("Önskelistan är tom"); return; }
-  if (typeof XLSX === "undefined") { toast("Exporten misslyckades"); return; }
+  if (typeof XLSX === "undefined") { needXlsx().then(exportWishes).catch(() => toast("Exporten misslyckades")); return; }
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, wishSheet(), "Önskelista");
   downloadXlsx(wb, "Onskelista.xlsx");
@@ -4497,17 +4561,23 @@ function authorsOf(list) {
       authors.set(k, a);
     });
   }
-  for (const [k, a] of authors) if (!a.g) a.g = personGender(k) || (isOrg(a.name) ? "X" : "");
+  let known = null;
+  for (const [k, a] of authors) if (!a.g) a.g = (known = known || knownGenders()).get(k) || (isOrg(a.name) ? "X" : "");
   return authors;
 }
-// Känt kön för en person (namn-nyckel) från någon bok i hela biblioteket.
-function personGender(k) {
+// Känt kön per person (namn-nyckel → kön) ur hela biblioteket, i ett enda varv. Att leta igenom alla böcker för varje
+// författare utan kön tog flera sekunder i ett stort bibliotek.
+function knownGenders() {
+  const m = new Map();
   for (const b of books) {
-    const i = personNames(b).findIndex((n) => normName(n) === k);
-    const g = i >= 0 ? genderAt(b, i) : "";
-    if (g && g !== "U") return g;
+    const seen = new Set();
+    personNames(b).forEach((n, i) => {
+      const k = normName(n), g = genderAt(b, i);
+      if (!seen.has(k) && g && g !== "U" && !m.has(k)) m.set(k, g);
+      seen.add(k);
+    });
   }
-  return "";
+  return m;
 }
 // Ändringar som sätter könet för en person på alla böcker där hen är (med)författare.
 function personGenderChanges(name, v) {

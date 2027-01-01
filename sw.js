@@ -1,6 +1,7 @@
 // Gör att appen startar även utan internet. Böckerna själva cachas av Firestore.
-const CACHE = "bibliotek-u42";
-const SHELL = ["./", "./index.html", "./app.js?v=42", "./tips.js", "./firebase-config.js", "./manifest.webmanifest",
+const PREFIX = "bibliotek-";
+const CACHE = PREFIX + "u43";
+const SHELL = ["./", "./index.html", "./app.js?v=43", "./tips.js", "./firebase-config.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 const CDN_HOSTS = ["cdnjs.cloudflare.com", "www.gstatic.com", "fonts.googleapis.com", "fonts.gstatic.com"];
 
@@ -9,8 +10,9 @@ self.addEventListener("install", (e) => {
   self.skipWaiting();
 });
 
+// Bara appens egna gamla cachar: andra appar på samma domän (Mauritzberg) har sina egna.
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 

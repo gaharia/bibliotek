@@ -79,8 +79,18 @@ export function sameTitle(a, b) {
   const [s, l] = x.length < y.length ? [x, y] : [y, x];
   return s.length >= 5 && (l.startsWith(s + " ") || l.includes(" " + s + " ") || l.endsWith(" " + s));
 }
+const normCache = new Map();
 export function normName(s) {
-  return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]+/g, " ").trim();
+  const k = String(s || "");
+  let v = normCache.get(k);
+  if (v === undefined) {
+    if (normCache.size > 20000) normCache.clear();
+    normCache.set(k, v = normNameRaw(k));
+  }
+  return v;
+}
+function normNameRaw(s) {
+  return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]+/g, " ").trim();
 }
 
 // ---------- Cache (30 dagar, per enhet) ----------
